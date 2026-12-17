@@ -50,25 +50,40 @@ The examples in `TypeSafe.Response`, `TypeSafe.Answer.Choice` and
 
 ## Handle a live result
 
-Use the **string ID** from the original question to look up the answer.
-Then use dot notation to access fields on the answer struct. For example,
-`"team"` identifies the question and `"billing"` is the selected label.
+Use the `result` from `TypeSafe.system_one/2` or the sample above. The
+[quick start](https://hexdocs.pm/typesafe_ai/readme.html#ask-about-a-ticket)
+and [three-question guide](questions.md#submit-all-three-questions)
+both ask about `"team"` and `"refund"`. The first example in `TypeSafe` and
+the [error guide](errors-and-retries.md#try-the-example) ask only about
+`"refund"`. Each response contains just the **string IDs** you sent.
+
+Looking up a missing ID returns `nil`. Check the answer types before
+reading their fields. The last branch of the inner `case` lists the IDs
+when neither example fits your request.
 
 ```elixir
 case result do
   {:ok, current} ->
-    team = current.answers["team"]
-    {team.choice, team.probabilities[team.choice], current.answers["refund"].noul}
+    case {current.answers["team"], current.answers["refund"]} do
+      {%TypeSafe.Answer.Choice{} = team, %TypeSafe.Answer.Noul{} = refund} ->
+        {team.choice, team.probabilities[team.choice], refund.noul}
+
+      {_, %TypeSafe.Answer.Noul{} = refund} ->
+        {:refund_probability, refund.noul}
+
+      _ ->
+        Map.keys(current.answers)
+    end
 
   {:error, error} ->
     {:error, error.kind, error.status}
 end
 ```
 
-Keep reads of `current` inside the success branch. In IEx, a variable
-bound inside `case` only exists there. An older `response` in your session
-still refers to the earlier request. To inspect usage for this call, for
-example, read `current.usage` inside that branch.
+For a refund question alone you might see `{:refund_probability, 0.98}`.
+To see just the IDs, replace the inner `case` with `Map.keys(current.answers)`.
+Keep reads of `current` inside the success branch. An older `response`
+in IEx still refers to the earlier request.
 
 The sample gives `{"billing", 1.0, 0.99}`. The first number belongs to
 the billing label. The second answers a different question, whether

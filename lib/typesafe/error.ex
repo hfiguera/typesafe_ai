@@ -5,13 +5,34 @@ defmodule TypeSafe.Error do
   Use the fields to decide what to do next. Match `:kind` first, then
   `:status` for HTTP errors. The wording of `:message` can change.
 
+  ## Try an error in IEx
+
+  After [installing the library](guides/testing.md#try-a-question-in-iex),
+  simulate a rejected API key without sending a request. Skip this block
+  to keep the `result` from the [quick start](https://hexdocs.pm/typesafe_ai/readme.html#ask-about-a-ticket)
+  or the [error handling example](guides/errors-and-retries.md#try-the-example).
+
   ```elixir
-  case error do
-    %TypeSafe.Error{kind: :http, status: 401} -> :check_credentials
-    %TypeSafe.Error{kind: :overloaded} -> :defer_work
-    %TypeSafe.Error{kind: kind} -> {:failed, kind}
+  result = {:error, TypeSafe.Error.new(:http, "Unauthorized", 401)}
+  ```
+
+  Match on the whole return value. An `error` variable bound inside an
+  earlier `case` is local to that branch. Outside it, `error` may be
+  undefined or still refer to an earlier failure.
+
+  ```elixir
+  case result do
+    {:ok, response} -> {:ok, response}
+    {:error, %TypeSafe.Error{kind: :http, status: 401}} -> :check_credentials
+    {:error, %TypeSafe.Error{kind: :overloaded}} -> :defer_work
+    {:error, %TypeSafe.Error{kind: kind}} -> {:failed, kind}
   end
   ```
+
+  The simulated 401 returns `:check_credentials`. See
+  [how to update the key](guides/configuration.md#rotate-an-api-key).
+
+  ## Failure categories
 
   | Kind | Meaning |
   | --- | --- |
