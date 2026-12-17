@@ -1,7 +1,7 @@
 defmodule TypeSafe.HotUpgradeTest do
   use ExUnit.Case, async: true
 
-  alias TypeSafe.{Client, Error, PoolRegistry, Request, TestServer}
+  alias TypeSafe.{Client, Connection, Error, PoolRegistry, Request, TestServer}
 
   defp start_client(size, handler) do
     owner = self()
@@ -27,6 +27,16 @@ defmodule TypeSafe.HotUpgradeTest do
   defp evaluate(client, opts \\ []) do
     defaults = [state: "sample", questions: %{"check" => TypeSafe.noul("?")}]
     TypeSafe.system_one(client, Keyword.merge(defaults, opts))
+  end
+
+  test "an operation failure on a compatible socket keeps its original exception" do
+    client = start_client(1, fn _ -> {:reply, 200, TestServer.success(), []} end)
+    assert {:ok, _} = evaluate(client)
+    conn = :sys.get_state(client).conn
+
+    assert_raise ArgumentError, "ordinary failure", fn ->
+      Connection.run(conn, fn _ -> raise ArgumentError, "ordinary failure" end)
+    end
   end
 
   # A code reload leaves the 0.1.1 registration in its original owner.

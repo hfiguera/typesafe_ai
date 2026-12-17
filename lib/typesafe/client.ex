@@ -199,15 +199,24 @@ defmodule TypeSafe.Client do
     end
   end
 
-  defp retire_transport(state) do
+  # An operation may also return normally across a load. Discard its result
+  # before processing events or applying the ordinary transport retry policy.
+  defp transport(%{conn: conn, transport_generation: generation}, operation) do
+    result = Connection.run(conn, operation)
+
+    if generation == Connection.generation(conn) or Connection.compatible?(conn),
+      do: result,
+      else: :stale
+  end
+
+  defp retire_transport(state, submitting \\ []) do
     Connection.discard(state.conn, state.config)
 
-    # Only dispatched calls have a stream ref. Their outcome is unknown:
-    # an upgrade must never submit them again. Keep the queue and backoff timers.
+    # A request interrupted inside Mint.HTTP.request/5 can be on the wire
+    # without a returned stream ref. Never replay it or any existing stream.
     error = Error.new(:transport, "Transport upgraded; evaluation may have been processed")
 
-    state.refs
-    |> Map.values()
+    (submitting ++ Map.values(state.refs))
     |> Enum.reduce(%{state | conn: nil}, &finish(&2, &1, {:error, error}))
     |> pump()
   end
@@ -301,7 +310,10 @@ defmodule TypeSafe.Client do
   end
 
   defp info(message, %{conn: conn} = state) when not is_nil(conn) do
-    case Mint.HTTP.stream(conn, message) do
+    case transport(state, &Mint.HTTP.stream(&1, message)) do
+      :stale ->
+        {:noreply, retire_transport(state)}
+
       :unknown ->
         {:noreply, state}
 
@@ -398,12 +410,16 @@ defmodule TypeSafe.Client do
   defp dispatch(%{conn: nil} = state), do: pump(state)
 
   defp dispatch(state) do
-    if map_size(state.refs) < limit(state) do
-      next(state)
+    if not :queue.is_empty(state.queue) and map_size(state.refs) < limit(state) do
+      # A synchronous telemetry handler or an earlier stream in this very
+      # callback may have spanned the upgrade. Keep unsent work in the queue.
+      next(check_transport(state))
     else
       state
     end
   end
+
+  defp next(%{conn: nil} = state), do: state
 
   defp next(state) do
     current_time = now()
@@ -444,7 +460,10 @@ defmodule TypeSafe.Client do
     request = %{request | attempt: request.attempt + 1, phase: :inflight}
     state = put_in(state.requests[id], request)
 
-    case Mint.HTTP.request(state.conn, input.method, path, headers, mode) do
+    case transport(state, &Mint.HTTP.request(&1, input.method, path, headers, mode)) do
+      :stale ->
+        retire_transport(state, [id])
+
       {:ok, conn, ref} ->
         state = %{state | conn: conn, refs: Map.put(state.refs, ref, id)}
         state = put_in(state.requests[id], %{request | ref: ref, upload: input.body})
@@ -475,18 +494,22 @@ defmodule TypeSafe.Client do
 
       %{upload: body, ref: ref, upload_scheduled: false, input: %{body: original}}
       when is_binary(body) ->
-        window = Mint.HTTP.request_body_window(state.conn, ref)
-
-        budget =
-          if byte_size(original) <= @buffered_upload_bytes,
-            do: @buffered_upload_chunk_bytes,
-            else: @upload_chunk_bytes
-
-        size = max(0, min(byte_size(body), min(window, budget)))
-        send_chunk(state, id, body, size)
+        upload_chunk(state, id, ref, body, original)
 
       _other ->
         state
+    end
+  end
+
+  defp upload_chunk(state, id, ref, body, original) do
+    budget =
+      if byte_size(original) <= @buffered_upload_bytes,
+        do: @buffered_upload_chunk_bytes,
+        else: @upload_chunk_bytes
+
+    case transport(state, &Mint.HTTP.request_body_window(&1, ref)) do
+      :stale -> retire_transport(state)
+      window -> send_chunk(state, id, body, max(0, min(byte_size(body), min(window, budget))))
     end
   end
 
@@ -497,7 +520,10 @@ defmodule TypeSafe.Client do
     rest = binary_part(body, size, byte_size(body) - size)
     data = if body == "", do: :eof, else: chunk
 
-    case Mint.HTTP.stream_request_body(state.conn, state.requests[id].ref, data) do
+    case transport(state, &Mint.HTTP.stream_request_body(&1, state.requests[id].ref, data)) do
+      :stale ->
+        retire_transport(state)
+
       {:ok, conn} ->
         state = %{state | conn: conn}
         state = put_in(state.requests[id].upload, if(data == :eof, do: nil, else: rest))
@@ -639,7 +665,8 @@ defmodule TypeSafe.Client do
   end
 
   defp cancel_stream(state, ref) do
-    case Mint.HTTP2.cancel_request(state.conn, ref) do
+    case transport(state, &Mint.HTTP2.cancel_request(&1, ref)) do
+      :stale -> retire_transport(state)
       {:ok, conn} -> %{state | conn: conn}
       {:error, conn, _reason} -> state |> Map.put(:conn, conn) |> disconnect()
     end
@@ -712,33 +739,27 @@ defmodule TypeSafe.Client do
     generation = Connection.generation(conn)
     conn = Connection.prepare_fresh(conn)
 
-    if Connection.compatible?(conn) do
-      set_active(conn, generation)
+    with true <- Connection.compatible?(conn),
+         {:ok, active} <- Connection.run(conn, &Mint.HTTP.set_mode(&1, :active)) do
+      {:ok, active, generation}
     else
-      Connection.discard(conn, config)
-      :stale
+      stale when stale in [false, :stale] ->
+        Connection.discard(conn, config)
+        :stale
+
+      {:error, reason} ->
+        close(conn, config)
+        {:error, reason}
     end
   end
 
   defp activate(error, _config), do: error
 
-  defp set_active(conn, generation) do
-    case Mint.HTTP.set_mode(conn, :active) do
-      {:ok, conn} ->
-        {:ok, conn, generation}
-
-      {:error, reason} ->
-        Mint.HTTP.close(conn)
-        {:error, reason}
-    end
-  end
-
   defp close(nil, _config), do: :ok
 
   defp close(conn, config) do
-    if Connection.compatible?(conn),
-      do: Mint.HTTP.close(conn),
-      else: Connection.discard(conn, config)
+    if not Connection.compatible?(conn) or Connection.run(conn, &Mint.HTTP.close/1) == :stale,
+      do: Connection.discard(conn, config)
   end
 
   defp cancel_timer(nil), do: :ok

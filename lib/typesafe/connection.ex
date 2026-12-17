@@ -10,6 +10,16 @@ defmodule TypeSafe.Connection do
   def generation(%Mint.HTTP1{}), do: Mint.HTTP1.module_info(:md5)
   def generation(_unknown), do: :unknown
 
+  # A hot load can land *inside* Mint, e.g. between reading a HEADERS frame
+  # and decoding it with HPAX. Only recover if the socket's layout is now
+  # incompatible. Keep the original exception and stack for ordinary failures.
+  def run(conn, operation) do
+    operation.(conn)
+  rescue
+    error ->
+      if compatible?(conn), do: reraise(error, __STACKTRACE__), else: :stale
+  end
+
   # Mint embeds HPAX.new(4096) in its compiled struct defaults. After an
   # HPAX-only upgrade even a brand-new socket can start with stale tables.
   # Only refresh pristine defaults on the passive connector handoff, before

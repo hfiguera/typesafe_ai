@@ -138,19 +138,23 @@ A single client and every pool worker keep their PIDs. The first call updates
 the Registry entry using the worker's endpoint configuration. The pool keeps
 its round-robin counter.
 
-Workers can serve requests between stages. Each worker checks for changes to
-the loaded transport modules before handling a call or socket message, even
-when the upgrade skips `code_change/3`. Compatible connections stay open.
-If Mint changes the connection layout or HPAX changes the HTTP/2 compression
-tables, the worker retires the affected socket and reconnects as needed.
-Queued evaluations and scheduled retries keep their original request bytes,
-deadlines and retry policy.
+For a staged upgrade under load, let callbacks running the old client code
+finish before replacing Mint or HPAX. Once the new client is running, workers
+can continue accepting requests while dependencies change, even without a
+`code_change/3` callback. Compatible connections stay open.
 
-For an uninterrupted upgrade, pause new submissions and let outstanding calls
-finish before replacing the dependencies. A request already sent on an
-incompatible connection can have been processed by the service. The client
-returns a `:transport` error for that request without replaying it, even with
-`retry_transport: true`.
+If the connection layout changes during submission, upload or response
+decoding, the worker closes the affected socket and reconnects as needed.
+
+- Requests still in the queue and scheduled retries retain their original
+  bytes, deadlines and retry policy.
+- A request handed to Mint may already have reached the service, even if
+  Mint has yet to return a stream reference. The client returns a
+  `:transport` error for interrupted requests and never replays them, even
+  with `retry_transport: true`.
+
+To avoid interrupting requests, pause new submissions and let outstanding
+calls finish before replacing the dependencies.
 
 ## Deadlines and cancellation
 

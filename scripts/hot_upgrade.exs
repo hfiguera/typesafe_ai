@@ -9,6 +9,21 @@ defmodule LockedUpgradeTest do
   @client ~w(typesafe_ai)
   @dependencies ~w(hpax mint telemetry)
 
+  defmodule DelayedSend do
+    # Deliver the actual TLS bytes but hold Mint's return to its caller.
+    def send(socket, bytes) do
+      :ok = Mint.Core.Transport.SSL.send(socket, bytes)
+
+      receive do
+        :continue -> :ok
+      after
+        5_000 -> raise "upgrade timed out during send"
+      end
+    end
+
+    defdelegate setopts(socket, opts), to: Mint.Core.Transport.SSL
+  end
+
   test "live clients survive atomic and staged upgrades between locked releases" do
     [build, scenario] = System.argv()
     {:ok, _} = Application.ensure_all_started(:typesafe_ai)
@@ -29,7 +44,8 @@ defmodule LockedUpgradeTest do
 
     clients = upgrade(build, scenario, clients, http1)
 
-    for batch <- pending, do: check_pending(batch, scenario)
+    for batch <- pending, do: resume_pending(batch, scenario)
+    check_results(pending)
 
     check_clients(clients, http1, if(scenario == "client_only", do: :reuse, else: :replace))
   end
@@ -49,6 +65,79 @@ defmodule LockedUpgradeTest do
     clients
   end
 
+  defp upgrade(build, "staged_dispatch", clients, http1) do
+    # Pause after admission but before Mint sees the first long-context header.
+    event = [:typesafe, :request, :start]
+    :ok = :telemetry.attach(:during_dispatch, event, &__MODULE__.pause_start/4, self())
+
+    tasks =
+      for {client, sockets} <- clients ++ http1,
+          _ <- sockets,
+          do: evaluate(client, "new header", long_context: true)
+
+    workers = for {_, sockets} <- clients ++ http1, {worker, _} <- sockets, do: worker
+    await_workers(workers)
+    :ok = :telemetry.detach(:during_dispatch)
+    load_release(build, @dependencies)
+    for worker <- workers, do: send(worker, :continue)
+    for {_, sockets} <- clients, _ <- sockets, do: respond("new header")
+    for task <- tasks, do: assert({:ok, _} = Task.await(task))
+    clients
+  end
+
+  defp upgrade(build, "staged_send", clients, _http1) do
+    workers = for {_, sockets} <- clients, {worker, _} <- sockets, do: worker
+
+    for worker <- workers do
+      :sys.replace_state(worker, fn state ->
+        put_in(state.conn.transport, DelayedSend)
+      end)
+    end
+
+    # GET completes in a single send. The server has received it, but the
+    # worker has no stream ref yet. A retry would deliver a second GET.
+    tasks =
+      for {client, sockets} <- clients,
+          _ <- sockets,
+          do: Task.async(TypeSafe, :list_models, [client])
+
+    for _ <- tasks do
+      assert_receive {:h2_request, _, _, headers, ""}, 3_000
+      assert {":method", "GET"} in headers
+    end
+
+    load_release(build, @dependencies)
+    for worker <- workers, do: send(worker, :continue)
+    for task <- tasks, do: assert({:error, %{kind: :transport}} = Task.await(task))
+    clients
+  end
+
+  defp upgrade(build, "staged_decode", clients, _http1) do
+    # Mint logs each frame synchronously inside stream/2, before HPAX.decode/2.
+    # Gate that point without replacing or modifying either locked dependency.
+    pending = Enum.map(clients, &fill_connections(&1, false))
+    workers = Enum.flat_map(pending, &elem(&1, 0))
+    :ok = :logger.set_primary_config(:level, :debug)
+    :ok = :logger.add_primary_filter(:during_decode, {&__MODULE__.pause_headers/2, self()})
+
+    for worker <- workers do
+      :sys.replace_state(worker, fn state ->
+        %{state | conn: Mint.HTTP2.put_log(state.conn, true)}
+      end)
+    end
+
+    for {_, active, _} <- pending,
+        {_, server, stream} <- active,
+        do: send(server, {:indexed_response, stream, TestServer.success()})
+
+    await_workers(workers)
+    load_release(build, @dependencies)
+    :ok = :logger.remove_primary_filter(:during_decode)
+    for worker <- workers, do: send(worker, :continue)
+    check_results(pending)
+    clients
+  end
+
   defp upgrade(build, scenario, clients, _http1) do
     apps =
       case scenario do
@@ -59,6 +148,29 @@ defmodule LockedUpgradeTest do
 
     load_release(build, apps)
     clients
+  end
+
+  def pause_start(_, _, _, owner), do: pause(owner)
+
+  def pause_headers(%{msg: {:string, "Received frame: HEADERS" <> _}}, owner) do
+    pause(owner)
+    :stop
+  end
+
+  def pause_headers(_, _), do: :ignore
+
+  defp pause(owner) do
+    send(owner, {:paused, self()})
+
+    receive do
+      :continue -> :ok
+    after
+      5_000 -> raise "upgrade timed out"
+    end
+  end
+
+  defp await_workers(workers) do
+    for worker <- workers, do: assert_receive({:paused, ^worker}, 3_000)
   end
 
   defp check_clients(clients, http1, expectation) do
@@ -147,9 +259,12 @@ defmodule LockedUpgradeTest do
     Map.new(workers, fn worker -> {worker, Mint.HTTP.get_socket(:sys.get_state(worker).conn)} end)
   end
 
-  defp evaluate(client, state) do
+  defp evaluate(client, state, opts \\ []) do
     Task.async(fn ->
-      TypeSafe.system_one(client, state: state, questions: %{"check" => TypeSafe.noul("?")})
+      TypeSafe.system_one(
+        client,
+        [state: state, questions: %{"check" => TypeSafe.noul("?")}] ++ opts
+      )
     end)
   end
 
@@ -159,7 +274,7 @@ defmodule LockedUpgradeTest do
     send(server, {:respond, stream, TestServer.success()})
   end
 
-  defp fill_connections({client, sockets}) do
+  defp fill_connections({client, sockets}, suspend \\ true) do
     # One request per worker has reached the server. One more per worker
     # is admitted but cannot yet have reached the wire.
     active =
@@ -179,13 +294,13 @@ defmodule LockedUpgradeTest do
                map_size(:sys.get_state(worker).requests) == 2
              end)
 
-      :ok = :sys.suspend(worker)
+      if suspend, do: :ok = :sys.suspend(worker)
     end
 
     {workers, active, queued}
   end
 
-  defp check_pending({workers, active, queued}, scenario) do
+  defp resume_pending({workers, active, _queued}, scenario) do
     case scenario do
       mode when mode in ["busy", "staged_busy"] ->
         for worker <- workers, do: :ok = :sys.change_code(worker, Client, "0.1.1", [])
@@ -197,7 +312,15 @@ defmodule LockedUpgradeTest do
     end
 
     for worker <- workers, do: :ok = :sys.resume(worker)
-    for {task, _, _} <- active, do: assert({:error, %{kind: :transport}} = Task.await(task))
+  end
+
+  defp check_results(pending) do
+    for {_, active, _} <- pending,
+        {task, _, _} <- active,
+        do: assert({:error, %{kind: :transport}} = Task.await(task))
+
+    # All workers reconnect concurrently. Requests can arrive in any order.
+    queued = Enum.flat_map(pending, &elem(&1, 2))
     for _ <- queued, do: respond("queued")
     for task <- queued, do: assert({:ok, _} = Task.await(task))
   end
