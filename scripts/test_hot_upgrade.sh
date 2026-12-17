@@ -21,7 +21,8 @@ done
 
 # Each scenario replaces the loaded modules in its own disposable VM.
 for scenario in client_only idle busy response staged staged_busy staged_response staged_full staged_split \
-                staged_dispatch staged_send staged_decode lookup_client lookup_full early_old early_new; do
+                staged_dispatch staged_send staged_decode atomic_busy atomic_decode lookup_client lookup_full \
+                early_old early_new; do
   echo "Hot upgrade scenario: $scenario"
   elixir -pa "$tmp/old/_build/prod/lib/*/ebin" \
     -r test/support/server.ex -r test/support/h2_server.ex \

@@ -33,7 +33,7 @@ defmodule TypeSafe.H2Server do
         fields = [{":status", "200"}, {"x-fixture", "upgrade"}]
         {headers, _table} = HPAX.encode(:store, fields, HPAX.new(4_096))
         send_frame(state.socket, 1, 4, stream, headers)
-        send_frame(state.socket, 0, 1, stream, body)
+        if body, do: send_frame(state.socket, 0, 1, stream, body)
         loop(state)
 
       {:window_update, stream, bytes} ->

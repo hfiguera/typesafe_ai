@@ -64,6 +64,11 @@ not read environment variables or Keychain. Separate clients can use different
 keys; use `Supervisor.child_spec/2` with distinct `:id` values when starting
 multiple clients under one supervisor. Connections are established lazily.
 
+For a [hot upgrade from 0.1.1](guides/configuration.md#hot-upgrades-from-0-1-1)
+under traffic, load the new `TypeSafe.Upgrade` helper first. Its
+`atomic_load/2` function waits for running callbacks before replacing the
+client and its transport dependencies together.
+
 ## Evaluate state
 
 ```elixir
@@ -282,10 +287,11 @@ test [hot upgrades](guides/configuration.md#hot-upgrades-from-0-1-1). The
 script builds that release and the current source using their respective
 production lockfiles in temporary directories. It may download Hex packages.
 Each scenario uses a separate VM and local fixtures. Tests cover single
-clients and pools during staged upgrades, including calls that span a
-client name lookup, early HTTP/1 responses on both versions of Mint, and
-dependency changes during HTTP/2 sends and header decoding. Hex may flag
-advisories in the historical build.
+clients and pools during atomic and staged upgrades, including calls that
+span a client name lookup, early HTTP/1 responses on both versions of Mint,
+and dependency changes during HTTP/2 sends and header decoding. The atomic
+tests also verify that queued and newly arriving requests survive the swap.
+Hex may flag advisories in the historical build.
 
 An opt-in smoke script makes **one real, billable evaluation** with the three
 text question types and no retries:

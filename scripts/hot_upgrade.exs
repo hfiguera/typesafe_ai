@@ -148,7 +148,19 @@ defmodule LockedUpgradeTest do
     clients
   end
 
-  defp upgrade(build, "staged_decode", clients, _http1) do
+  defp upgrade(build, "atomic_busy", clients, _http1) do
+    pending = Enum.map(clients, &fill_connections(&1, false))
+    modules = atomic_modules(build)
+
+    # Neither a new request nor a socket event will wake these workers.
+    # The loader must trigger retirement and restart queued work itself.
+    :ok = apply(TypeSafe.Upgrade, :atomic_load, [modules])
+    check_results(pending)
+    clients
+  end
+
+  defp upgrade(build, scenario, clients, _http1)
+       when scenario in ["staged_decode", "atomic_decode"] do
     # Mint logs each frame synchronously inside stream/2, before HPAX.decode/2.
     # Gate that point without replacing or modifying either locked dependency.
     pending = Enum.map(clients, &fill_connections(&1, false))
@@ -162,15 +174,25 @@ defmodule LockedUpgradeTest do
       end)
     end
 
+    # Keep atomic-upgrade streams open after HEADERS. Finishing a response
+    # here could dispatch the queued request before the old callback returns.
+    body = if scenario == "staged_decode", do: TestServer.success()
+
     for {_, active, _} <- pending,
         {_, server, stream} <- active,
-        do: send(server, {:indexed_response, stream, TestServer.success()})
+        do: send(server, {:indexed_response, stream, body})
 
     await_workers(workers)
-    load_release(build, @dependencies)
     :ok = :logger.remove_primary_filter(:during_decode)
-    for worker <- workers, do: send(worker, :continue)
-    check_results(pending)
+
+    if scenario == "atomic_decode" do
+      atomic_decode(build, clients, workers, pending)
+    else
+      load_release(build, @dependencies)
+      for worker <- workers, do: send(worker, :continue)
+      check_results(pending)
+    end
+
     clients
   end
 
@@ -185,6 +207,43 @@ defmodule LockedUpgradeTest do
 
     load_release(build, apps)
     clients
+  end
+
+  defp atomic_modules(build) do
+    modules = release_modules(build, @dependencies ++ @client)
+    {{TypeSafe.Upgrade, path, beam}, batch} = List.keytake(modules, TypeSafe.Upgrade, 0)
+    {:module, TypeSafe.Upgrade} = :code.load_binary(TypeSafe.Upgrade, path, beam)
+    batch
+  end
+
+  defp atomic_decode(build, clients, workers, pending) do
+    modules = atomic_modules(build)
+    old = HPAX.Table.module_info(:md5)
+    upgrade = Task.async(TypeSafe.Upgrade, :atomic_load, [modules])
+
+    # Calls submitted while the original workers are inside Mint must
+    # survive alongside the already admitted queue on each connection.
+    incoming = for {client, sockets} <- clients, _ <- sockets, do: evaluate(client, "during")
+    for worker <- workers, do: await_message(worker, &match?({:"$gen_call", _, _}, &1))
+
+    # Release each old callback only once the loader is waiting for it.
+    for worker <- Enum.sort(workers) do
+      await_message(worker, &match?({:system, _, :get_status}, &1))
+      assert HPAX.Table.module_info(:md5) == old
+      send(worker, :continue)
+    end
+
+    assert :ok = Task.await(upgrade)
+    refute HPAX.Table.module_info(:md5) == old
+    check_results(pending, incoming)
+  end
+
+  defp await_message(worker, match) do
+    assert Enum.any?(1..300, fn _ ->
+             Process.sleep(5)
+             {:messages, messages} = Process.info(worker, :messages)
+             Enum.any?(messages, match)
+           end)
   end
 
   def pause_start(_, _, _, owner), do: pause(owner)
@@ -454,18 +513,32 @@ defmodule LockedUpgradeTest do
     for worker <- workers, do: :ok = :sys.resume(worker)
   end
 
-  defp check_results(pending) do
+  defp check_results(pending, incoming \\ []) do
     for {_, active, _} <- pending,
         {task, _, _} <- active,
         do: assert({:error, %{kind: :transport}} = Task.await(task))
 
     # All workers reconnect concurrently. Requests can arrive in any order.
     queued = Enum.flat_map(pending, &elem(&1, 2))
-    for _ <- queued, do: respond("queued")
-    for task <- queued, do: assert({:ok, _} = Task.await(task))
+    tasks = queued ++ incoming
+
+    states =
+      for _ <- tasks do
+        assert_receive {:h2_request, server, stream, _, body}, 3_000
+        send(server, {:respond, stream, TestServer.success()})
+        JSON.decode!(body)["state"]
+      end
+
+    assert Enum.count(states, &(&1 == "queued")) == length(queued)
+    assert Enum.count(states, &(&1 == "during")) == length(incoming)
+    for task <- tasks, do: assert({:ok, _} = Task.await(task))
   end
 
   defp load_release(build, apps) do
+    :ok = :code.atomic_load(release_modules(build, apps))
+  end
+
+  defp release_modules(build, apps) do
     modules =
       for app <- apps,
           file <- Path.wildcard(Path.join([build, app, "ebin", "*.beam"])) do
@@ -474,6 +547,6 @@ defmodule LockedUpgradeTest do
 
     # A second full load needs room for the next client code version.
     for {module, _, _} <- modules, do: assert(:code.soft_purge(module))
-    :ok = :code.atomic_load(modules)
+    modules
   end
 end

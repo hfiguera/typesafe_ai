@@ -74,7 +74,13 @@ defmodule TypeSafe.MixProject do
         Releases: ["CHANGELOG.md", "LICENSE"]
       ],
       groups_for_modules: [
-        "Client API": [TypeSafe, TypeSafe.Client, TypeSafe.Question, TypeSafe.Image],
+        "Client API": [
+          TypeSafe,
+          TypeSafe.Client,
+          TypeSafe.Question,
+          TypeSafe.Image,
+          TypeSafe.Upgrade
+        ],
         Results: [
           TypeSafe.Response,
           TypeSafe.Model,

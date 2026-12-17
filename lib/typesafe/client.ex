@@ -229,6 +229,8 @@ defmodule TypeSafe.Client do
   @impl true
   def handle_info(message, state), do: info(message, check_transport(state))
 
+  defp info(:typesafe_upgraded, state), do: {:noreply, state}
+
   defp info({:typesafe_connected, pid, result}, %{connector: {pid, monitor}} = state) do
     Process.demonitor(monitor, [:flush])
     state = %{state | connector: nil}
