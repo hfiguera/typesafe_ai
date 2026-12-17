@@ -1,8 +1,8 @@
 defmodule TypeSafe.Model do
   @moduledoc """
   A model or alias returned by `TypeSafe.list_models/1`.
-  The release date is the service's YYYY-MM-DD string. A list of aliases
-  can omit supported versioned IDs.
+  The service's `release_date` string is preserved as an ISO 8601 date or
+  timestamp with a UTC offset. A list of aliases can omit supported versioned IDs.
   """
   alias TypeSafe.Error
 
@@ -24,7 +24,9 @@ defmodule TypeSafe.Model do
 
   defp valid?(%{"name" => name, "description" => description, "release_date" => date})
        when is_binary(name) and name != "" and is_binary(description) and is_binary(date),
-       do: match?({:ok, _date}, Date.from_iso8601(date))
+       do:
+         match?({:ok, _}, Date.from_iso8601(date)) or
+           match?({:ok, _, _}, DateTime.from_iso8601(date))
 
   defp valid?(_entry), do: false
 

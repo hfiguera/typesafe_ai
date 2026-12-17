@@ -394,6 +394,15 @@ defmodule TypeSafe.JevTest do
     end
   end
 
+  test "discovery preserves ISO timestamps from the live API alongside date-only releases" do
+    timestamp = "2026-10-22T02:00:00+00:00"
+    latest = %{@model | name: "jev-latest", release_date: timestamp}
+    client = client(fn _ -> {:reply, 200, JSON.encode!(%{models: [latest, @model]}), []} end)
+
+    assert {:ok, [%Model{release_date: ^timestamp}, %Model{release_date: "2026-12-16"}]} =
+             TypeSafe.list_models(client)
+  end
+
   test "model listing respects the response limit and redacts invalid payloads" do
     client = client(fn _ -> {:reply, 200, "secret body", []} end, max_response_bytes: 5)
     assert {:error, %Error{kind: :invalid_response} = error} = TypeSafe.list_models(client)
@@ -410,6 +419,7 @@ defmodule TypeSafe.JevTest do
           ~s({"models":[null]}),
           JSON.encode!(%{models: [Map.delete(@model, :name)]}),
           JSON.encode!(%{models: [@model, %{@model | release_date: "2026-02-30"}]}),
+          JSON.encode!(%{models: [%{@model | release_date: "2026-10-22T25:00:00+00:00"}]}),
           JSON.encode!(%{models: [%{@model | description: 123}]})
         ] do
       assert {:error, %Error{kind: :invalid_response}} = Model.decode(body)

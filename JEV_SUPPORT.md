@@ -114,3 +114,26 @@ done
 
 The triage data only measures text decisions. Evaluate representative
 images and long inputs separately before adopting those features.
+
+## Live verification on December 16, 2026
+
+All nine evaluations returned the requested version and decoded successfully
+on the default endpoint with retries disabled. Every model chose billing and
+assigned 0.99 probability to a refund request. Each long input used 48,275
+input tokens, above the default per-question limit. The nine calls used
+147,587 input and 338 output tokens in total.
+
+| Model | Urgency Score | Red square probability | Box overlap (IoU) | Approval probability |
+| --- | ---: | ---: | ---: | ---: |
+| `jev-1.13.0` | 0.72 | 1.00 | Unsupported | 0.98 |
+| `jev-1.14.0` | 0.73 | 0.98 | 69.7% | 0.97 |
+| `jev-1.16.0` | 0.39 | 0.96 | 90.7% | 0.99 |
+
+Overlap is the area of intersection divided by the union of the predicted
+and known squares. These are single synthetic examples. The urgency shift
+illustrates why applications should retest thresholds. The live image cases
+used multipart PNG. Base64 JSON and JPEG were covered by offline tests.
+
+Discovery returned only `jev-latest` and `jev-preview`, both with timestamps
+in `release_date`. The first discovery call failed date-only validation.
+After adding support for timestamps, the live client decoded both entries.

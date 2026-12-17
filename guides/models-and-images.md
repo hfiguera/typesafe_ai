@@ -48,7 +48,9 @@ end
 
 This authenticated `GET /v1/models` uses the client's endpoint, pool, timeout,
 response limit and retry policy. It returns a list of structs with string
-fields or `{:error, %TypeSafe.Error{}}`. The list may contain only aliases.
+fields or `{:error, %TypeSafe.Error{}}`. The client preserves `release_date`
+as supplied, either an ISO 8601 date or a timestamp with a UTC offset.
+The list may contain only aliases.
 You can still pass an exact ID, a custom model or a future release directly.
 The client never calls discovery implicitly or falls back to another model.
 
