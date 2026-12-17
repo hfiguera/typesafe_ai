@@ -91,9 +91,23 @@ defmodule TypeSafe.Request do
     Assets.wrap(assets, json)
   end
 
+  # The old pool may already have selected a worker when code changes.
+  # It expects a bare map and applied no size limit to text requests.
+  @spec encode_body(map(), String.t()) :: map() | {:ok, map()} | {:error, Error.t()}
+  def encode_body(%{state: _} = request, model) when not is_map_key(request, :assets) do
+    {:ok, input} = encode_body(request, model, :custom)
+    input
+  end
+
+  def encode_body(request, model), do: encode_body(request, model, :typesafe)
+
   @spec encode_body(map(), String.t(), :typesafe | :custom) :: {:ok, map()} | {:error, Error.t()}
-  def encode_body(request, model, endpoint \\ :typesafe)
   def encode_body(%{method: "GET"} = request, _model, _endpoint), do: {:ok, request}
+
+  # A caller may have completed prepare/1 under 0.1.1 before code was replaced.
+  def encode_body(request, model, endpoint) when not is_map_key(request, :assets) do
+    encode_body(Map.merge(request, %{assets: nil, box: false, headers: []}), model, endpoint)
+  end
 
   def encode_body(request, model, endpoint) do
     with :ok <- validate_box(request.box, request.assets, request.model || model) do
@@ -107,24 +121,34 @@ defmodule TypeSafe.Request do
        when size > @body_limit and (endpoint == :typesafe or not is_nil(request.assets)),
        do: {:error, Error.new(:validation, "Request body exceeds 32 MiB")}
 
-  defp encode_post(request, body, size, _endpoint) do
+  defp encode_post(request, body, _size, _endpoint) do
     type = if request.assets, do: request.assets.content_type, else: "application/json"
+    {:ok, post(request, IO.iodata_to_binary(body), type, request.headers)}
+  end
 
+  # Old queued requests and retries already contain the final JSON bytes.
+  # Preserve them and the original deadline instead of preparing a new call.
+  @spec for_submission(map()) :: map()
+  def for_submission(%{method: _} = input), do: input
+
+  def for_submission(%{body: body} = input),
+    do: post(input, body, "application/json", [])
+
+  defp post(request, body, type, feature_headers) do
     headers = [
       {"content-type", type},
-      {"content-length", Integer.to_string(size)} | request.headers
+      {"content-length", Integer.to_string(byte_size(body))} | feature_headers
     ]
 
-    {:ok,
-     %{
-       method: "POST",
-       path: "/v1/systemone",
-       headers: headers,
-       body: IO.iodata_to_binary(body),
-       timeout: request.timeout,
-       retry: request.retry,
-       started: request.started
-     }}
+    %{
+      method: "POST",
+      path: "/v1/systemone",
+      headers: headers,
+      body: body,
+      timeout: request.timeout,
+      retry: request.retry,
+      started: request.started
+    }
   end
 
   defp options(opts) do

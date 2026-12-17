@@ -64,7 +64,18 @@ defmodule TypeSafe.Pool do
   end
 
   defp lookup(pid) do
-    Registry.lookup(TypeSafe.PoolRegistry, pid)
+    # Only the owner can update a 0.1.1 route. For a pool this is worker
+    # zero, not the supervisor. Current routes need no extra process call.
+    case Registry.lookup(TypeSafe.PoolRegistry, pid) do
+      [{^pid, {:connection, _model}}] ->
+        GenServer.call(pid, {:upgrade_route, pid}, :infinity)
+
+      [{owner, {_counter, size, _model}}] when is_integer(size) ->
+        GenServer.call(owner, {:upgrade_route, pid}, :infinity)
+
+      current ->
+        current
+    end
   rescue
     ArgumentError -> []
   end

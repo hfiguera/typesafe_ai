@@ -127,6 +127,14 @@ timeout returns `{:exit, :timeout}`. Results preserve input order here. The oute
 task timeout is longer than the client's deadline and also covers local encoding
 and scheduling; the default five-second task timeout is often too short.
 
+## Hot upgrades from 0.1.1
+
+Existing clients can keep their connections when you load the updated
+TypeSafe modules. On the first call, the worker that owns the Registry
+entry adds the endpoint type from its configuration. A pool keeps its
+round-robin counter. Queued evaluations and retries reuse their original
+JSON bytes, deadlines and retry policy.
+
 ## Deadlines and cancellation
 
 The request deadline starts after input validation and JSON encoding. It covers

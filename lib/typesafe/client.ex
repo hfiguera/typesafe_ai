@@ -60,7 +60,7 @@ defmodule TypeSafe.Client do
   """
   use GenServer
 
-  alias TypeSafe.{Config, Connection, Error, Model, Pool, Response, Retry}
+  alias TypeSafe.{Config, Connection, Error, Model, Pool, Request, Response, Retry}
 
   # Use fewer upload steps for modest buffered bodies. Larger uploads retain
   # the smaller send budget so other streams can make progress.
@@ -150,6 +150,8 @@ defmodule TypeSafe.Client do
 
   @impl true
   def init({config, pool, routing}) do
+    # A pre-upgrade supervisor can restart worker zero with its old child spec.
+    routing = upgrade_route(routing, config)
     {:ok, _owner} = Registry.register(TypeSafe.PoolRegistry, pool, routing)
     init(config)
   end
@@ -170,7 +172,23 @@ defmodule TypeSafe.Client do
      }}
   end
 
+  defp upgrade_route({:connection, model}, config),
+    do: {:connection, model, Config.endpoint_type(config)}
+
+  defp upgrade_route({counter, size, model}, config) when is_integer(size),
+    do: {counter, size, model, Config.endpoint_type(config)}
+
+  # Concurrent first calls can all have observed the same old registration.
+  defp upgrade_route(current, _config), do: current
+
   @impl true
+  def handle_call({:upgrade_route, key}, _from, state) do
+    case Registry.update_value(TypeSafe.PoolRegistry, key, &upgrade_route(&1, state.config)) do
+      {route, _previous} -> {:reply, [{self(), route}], state}
+      :error -> {:reply, [], state}
+    end
+  end
+
   def handle_call({:evaluate, request}, from, state) do
     capacity = limit(state) + state.config.max_queue
 
@@ -371,7 +389,7 @@ defmodule TypeSafe.Client do
   end
 
   defp submit(state, id, request) do
-    input = request.input
+    input = Request.for_submission(request.input)
     path = String.trim_trailing(state.config.uri.path || "", "/") <> input.path
 
     headers = [
