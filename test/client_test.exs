@@ -81,12 +81,9 @@ defmodule TypeSafe.ClientTest do
 
   test "retry wait cannot extend the overall deadline" do
     client = start_client(fn _request -> {:reply, 529, "{}", [{"retry-after", "10"}]} end)
-    TestServer.prioritize_response(client)
 
     assert {:error, %Error{kind: :timeout, message: "Retry would exceed request deadline"}} =
              evaluate(client, timeout: 5_000)
-
-    refute_received :response_priority_failed
   end
 
   for size <- [8, 40_000] do
@@ -99,7 +96,6 @@ defmodule TypeSafe.ClientTest do
           {:reply, 200, TestServer.success(), []}
         end)
 
-      TestServer.prioritize_response(client)
       state = String.duplicate("x", unquote(size))
       assert {:ok, _response} = evaluate(client, state: state)
       assert {:ok, _response} = evaluate(client, state: state)
@@ -107,7 +103,6 @@ defmodule TypeSafe.ClientTest do
       assert_receive {:request, second}
       assert first.socket == second.socket
       assert JSON.decode!(first.body)["state"] == state
-      refute_received :response_priority_failed
     end
   end
 
@@ -124,6 +119,8 @@ defmodule TypeSafe.ClientTest do
         after
           3_000 -> raise "missing release"
         end
+
+        :answered
       end
     end
 
@@ -134,9 +131,10 @@ defmodule TypeSafe.ClientTest do
 
     server = start_supervised!({TestServer, handler: handler, before_body: before_body})
     client = start_supervised!({Client, api_key: "fixture", base_url: TestServer.url(server)})
-    TestServer.prioritize_response(client, :headers)
+    TestServer.prioritize_response(client)
     first = Task.async(fn -> evaluate(client, state: String.duplicate("x", 200_000)) end)
     assert_receive {:partial, peer}, 2_000
+    assert_receive {:response_prioritized, ^client, _socket}, 2_000
     queued = Task.async(fn -> evaluate(client, state: "queued") end)
     wait_pending(client, 2)
     send(peer, :finish)

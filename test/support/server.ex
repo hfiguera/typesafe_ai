@@ -76,6 +76,9 @@ defmodule TypeSafe.TestServer do
         respond(transport, socket, action)
         serve(transport, socket, handlers, counter, remaining)
 
+      {:answered, remaining} ->
+        serve(transport, socket, handlers, counter, remaining)
+
       {:error, _reason} ->
         transport.close(socket)
     end
@@ -93,10 +96,14 @@ defmodule TypeSafe.TestServer do
           end)
 
         size = String.to_integer(Map.get(headers, "content-length", "0"))
-        if before_body, do: before_body.(socket, size)
+        result = if before_body, do: before_body.(socket, size)
 
-        with {:ok, body, remaining} <- body(transport, socket, rest, size) do
-          {:ok, %{line: line, headers: headers, body: body}, remaining}
+        # A final response can race with the last bytes of the body. Drain
+        # those bytes without sending a second response for the same request.
+        case body(transport, socket, rest, size) do
+          {:ok, _, remaining} when result == :answered -> {:answered, remaining}
+          {:ok, body, remaining} -> {:ok, %{line: line, headers: headers, body: body}, remaining}
+          {:error, _} = error -> error
         end
 
       [_partial] ->
@@ -134,45 +141,45 @@ defmodule TypeSafe.TestServer do
 
   # Hold the self-sent upload continuation until real TCP data arrives.
   # Exercise the same ordering on every scheduler without timing sleeps.
-  def prioritize_response(client, phase \\ :eof) do
-    :ok = :sys.install(client, {&prioritize_response/3, {self(), phase}})
+  def prioritize_response(client) do
+    # Use an explicit ID. OTP can interpret a two-tuple of callback state
+    # as a named handler and silently remove it on the first debug event.
+    :ok = :sys.install(client, {:prioritize_response, &prioritize_response/3, self()})
   end
 
   defp prioritize_response(
-         {owner, phase} = state,
-         {:noreply, %{conn: %Mint.HTTP1{}, requests: requests}},
+         owner,
+         {:noreply, %{conn: %Mint.HTTP1{} = conn, requests: requests}},
          _name
        ) do
-    case Enum.find(requests, fn {_id, request} -> wait_for_response?(request, phase) end) do
-      {id, _request} -> reorder_upload(id, owner)
-      nil -> :ok
+    for {id, %{upload_scheduled: true, status: nil}} <- requests do
+      reorder_upload(id, Mint.HTTP.get_socket(conn), owner)
     end
 
-    state
+    owner
   end
 
-  defp prioritize_response(state, _event, _name), do: state
+  defp prioritize_response(owner, _event, _name), do: owner
 
-  defp wait_for_response?(request, :eof), do: request.upload == ""
-
-  defp wait_for_response?(request, :headers),
-    do: request.upload_scheduled and is_nil(request.status)
-
-  defp reorder_upload(id, owner) do
+  defp reorder_upload(id, socket, owner) do
     receive do
       {:upload, ^id} = upload ->
-        receive_response(owner)
-        send(self(), upload)
+        receive_response(socket, upload, owner)
     after
       2_000 -> send(owner, :response_priority_failed)
     end
   end
 
-  defp receive_response(owner) do
+  defp receive_response(socket, upload, owner) do
     receive do
-      {:tcp, _socket, _data} = response -> send(self(), response)
+      {:tcp, ^socket, _data} = response ->
+        send(self(), response)
+        send(self(), upload)
+        send(owner, {:response_prioritized, self(), socket})
     after
-      2_000 -> send(owner, :response_priority_failed)
+      2_000 ->
+        send(self(), upload)
+        send(owner, :response_priority_failed)
     end
   end
 

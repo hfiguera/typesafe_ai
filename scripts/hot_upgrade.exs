@@ -8,6 +8,7 @@ defmodule LockedUpgradeTest do
   @fixtures Path.expand("../test/fixtures", __DIR__)
   @client ~w(typesafe_ai)
   @dependencies ~w(hpax mint telemetry)
+  @single_chunk 40_000
 
   defmodule DelayedSend do
     # Deliver the actual TLS bytes but hold Mint's return to its caller.
@@ -238,7 +239,8 @@ defmodule LockedUpgradeTest do
     owner = self()
 
     handler = fn request ->
-      if byte_size(request.body) > 200_000 or JSON.decode!(request.body)["state"] == "follow-up" do
+      if byte_size(request.body) >= @single_chunk or
+           JSON.decode!(request.body)["state"] == "follow-up" do
         send(owner, {:completed, self()})
       end
 
@@ -264,11 +266,13 @@ defmodule LockedUpgradeTest do
     )
   end
 
-  defp before_body(owner, socket, size) when size > 200_000 do
+  defp before_body(owner, socket, size) when size >= @single_chunk do
     send(owner, {:upload_started, self()})
 
     receive do
-      {:reply, bytes} -> :ok = :gen_tcp.send(socket, bytes)
+      {:reply, bytes, result} ->
+        :ok = :gen_tcp.send(socket, bytes)
+        result
     after
       5_000 -> raise "missing early response"
     end
@@ -276,9 +280,9 @@ defmodule LockedUpgradeTest do
 
   defp before_body(_, _, _), do: :ok
 
-  defp early_reply(bytes) do
+  defp early_reply(bytes, result \\ :answered) do
     assert_receive {:upload_started, server}, 3_000
-    send(server, {:reply, bytes})
+    send(server, {:reply, bytes, result})
     server
   end
 
@@ -288,27 +292,49 @@ defmodule LockedUpgradeTest do
     peer
   end
 
+  defp assert_prioritized(sockets) do
+    for {worker, socket} <- sockets do
+      assert_receive {:response_prioritized, ^worker, ^socket}
+    end
+  end
+
+  defp reject_uploads(client, size, bytes) do
+    state = :binary.copy("a", bytes)
+
+    for _ <- 1..size do
+      task = evaluate(client, state, retry: [max_attempts: 1])
+      peer = early_reply("HTTP/1.1 413 Too Large\r\nContent-Length: 0\r\n\r\n")
+      assert {:error, %{kind: :http, status: 413}} = Task.await(task)
+      peer
+    end
+  end
+
   defp check_early_response(client, size) do
-    workers = Map.keys(sockets(client, size))
-    for worker <- workers, do: TestServer.prioritize_response(worker, :headers)
-    large = :binary.copy("a", 200_000)
+    initial = sockets(client, size)
+    workers = Map.keys(initial)
+    for worker <- workers, do: TestServer.prioritize_response(worker)
+
+    # A one-chunk upload finishes inline. Its 413 must be the only final
+    # response, and the next request should reuse the same connection.
+    completed = reject_uploads(client, size, @single_chunk)
+    for peer <- completed, do: assert(^peer = follow_up(client))
+    assert sockets(client, size) == initial
+    refute_received {:response_prioritized, _, _}
+    refute_received {:completed, _}
 
     # Each accepted socket has its own fixture process. Compare those peers
     # in round-robin order, with transport retries disabled on every call.
-    rejected =
-      for _ <- 1..size do
-        task = evaluate(client, large, retry: [max_attempts: 1])
-        peer = early_reply("HTTP/1.1 413 Too Large\r\nContent-Length: 0\r\n\r\n")
-        assert {:error, %{kind: :http, status: 413}} = Task.await(task)
-        peer
-      end
-
+    rejected = reject_uploads(client, size, 200_000)
+    assert_prioritized(initial)
     fresh = for _ <- workers, do: follow_up(client)
     assert Enum.uniq(fresh) == fresh
     assert Enum.all?(fresh, &(&1 not in rejected))
 
     # The retry gets a new connection. Continue must let the entire body
     # arrive on that socket and allow another evaluation to reuse it.
+    before_retry = sockets(client, size)
+    large = :binary.copy("a", 200_000)
+
     retried =
       for previous <- fresh do
         task = evaluate(client, large, retry: [max_attempts: 2, retry_transport: false])
@@ -316,14 +342,18 @@ defmodule LockedUpgradeTest do
         assert ^previous =
                  early_reply("HTTP/1.1 429 Busy\r\nRetry-After: 0\r\nContent-Length: 0\r\n\r\n")
 
-        peer = early_reply("HTTP/1.1 100 Continue\r\n\r\n")
+        peer = early_reply("HTTP/1.1 100 Continue\r\n\r\n", :ok)
         refute peer == previous
         assert {:ok, _} = Task.await(task)
         assert_receive {:completed, ^peer}
         peer
       end
 
+    assert_prioritized(before_retry)
+    after_retry = sockets(client, size)
+    assert_prioritized(after_retry)
     for peer <- retried, do: assert(^peer = follow_up(client))
+    assert sockets(client, size) == after_retry
     for worker <- workers, do: assert(Process.alive?(worker))
     refute_received :response_priority_failed
   end
