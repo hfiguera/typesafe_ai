@@ -8,10 +8,10 @@ defmodule TypeSafe.Bench.MixProject do
       elixir: "~> 1.18",
       deps: [
         {:typesafe_ai, path: System.get_env("TYPESAFE_BENCH_PATH", "..")},
-        {:bandit, "~> 1.12"},
-        {:finch, "~> 0.23.0"},
+        {:bandit, "~> 1.15"},
+        {:finch, "~> 0.25.0"},
         {:req, "~> 0.7.4"},
-        {:req_llm, "~> 1.24.0"},
+        {:req_llm, "~> 1.32.0"},
         {:jev, "== 0.1.0"},
         {:typesafe_api, "== 0.1.0-alpha.3"},
         {:typesafe_sdk, "== 0.3.0"}

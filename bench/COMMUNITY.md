@@ -6,12 +6,13 @@ APIs and operational policies; successful-request timings are not a feature rank
 
 ## Versions and scope
 
-The benchmark lockfile pins `jev` 0.1.0, `typesafe_api` 0.1.0-alpha.3,
+The recorded investigation used `jev` 0.1.0, `typesafe_api` 0.1.0-alpha.3,
 `typesafe_sdk` 0.3.0, Pristine 0.4.0, ExecutionPlane HTTP 0.2.0, Req 0.7.4,
 and Finch 0.23.0. Our implementation is the development branch after `a99077f`,
 including unreleased pooling; it is not the Hex 0.1.0 package. Adding Pristine
 required resolving JSV to 0.21.2 (previously 0.22.0); this is within ReqLLM's
-supported range. Historical measurements keep their historical lockfiles.
+supported range. The [current lockfile](mix.lock) keeps the same three community
+SDKs and uses Pristine 0.4.1, ExecutionPlane HTTP 0.2.1, Finch 0.25.0 and JSV 0.28.3.
 All additional dependencies belong to `bench/`, not the published library.
 
 | Package | Public evaluation path | Work included |
