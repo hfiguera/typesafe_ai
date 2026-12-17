@@ -35,12 +35,46 @@ defmodule MyApp.TypeSafeTelemetry do
 end
 ```
 
-Call `MyApp.TypeSafeTelemetry.attach/0` once during application startup, before
-starting the client. Handler IDs must be unique. Attaching the same ID twice
+In `lib/my_app/application.ex`, add this line inside `start/2`, just before
+`typesafe_children =`. This attaches the handler once before the client starts.
+
+```elixir
+:ok = MyApp.TypeSafeTelemetry.attach()
+```
+
+Handler IDs must be unique. Attaching the same ID twice
 returns `{:error, :already_exists}`. Use
 `:telemetry.detach("my-app-typesafe-stop")` to remove this handler, for example
-when experimenting in IEx. Configure your Logger formatter to display the
-metadata fields you want to see.
+when experimenting in IEx.
+
+## Show the measurements in the log
+
+By default, you may see only the message. To include the values in the
+example application, create `config/config.exs` with these settings. If the
+file already exists, keep its `import Config` and add the fields to your
+existing formatter. This configuration affects all default Logger output.
+
+```elixir
+import Config
+
+config :logger, :default_formatter,
+  format: "[$level] $metadata$message\n",
+  metadata: [:typesafe_outcome, :duration_ms, :attempts, :input_tokens, :output_tokens]
+```
+
+Restart `iex -S mix` after making the change. Try the
+[inbox example](getting-started.md#4-run-it) with a synthetic ticket.
+This sends a live request and may incur a charge. A successful evaluation
+produces a line like this. Timing and token counts vary.
+
+```text
+[info] typesafe_outcome=ok duration_ms=142 attempts=1 input_tokens=338 output_tokens=47 TypeSafe request finished
+```
+
+Token counts are available only for successful evaluations. A model lookup
+or failed request still reports the outcome, duration and attempt count.
+
+## Where handlers run
 
 Start/retry events and transport-related stops run in the connection worker.
 Stops after response decoding run in the caller. Use `request_id` to match

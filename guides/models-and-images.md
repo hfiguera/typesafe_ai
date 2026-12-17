@@ -11,6 +11,8 @@ Use the client named `MyApp.TypeSafe` from [standalone IEx](getting-started.md#s
 or [your Mix application](getting-started.md#4-run-it).
 Each call to `TypeSafe.system_one/2` sends the supplied input to TypeSafe AI
 and may incur a charge. Use files you have permission to share.
+If a call fails, the examples return a tuple such as `{:error, :http, 401}`.
+Check [troubleshooting](errors-and-retries.md#troubleshooting) before retrying.
 
 ## Choose a model
 
@@ -38,34 +40,36 @@ Pin a version on the supervised client with `model: "jev-1.16.0"` or override
 the model for a single call. The next call uses the client default again.
 
 ```elixir
-{:ok, response} =
-  TypeSafe.system_one(MyApp.TypeSafe,
-    model: "jev-1.16.0",
-    state: "Please reverse the duplicate payment.",
-    questions: %{"refund" => TypeSafe.noul("Is a refund requested?")}
-  )
-
-response.model
+case TypeSafe.system_one(MyApp.TypeSafe,
+       model: "jev-1.16.0",
+       state: "Please reverse the duplicate payment.",
+       questions: %{"refund" => TypeSafe.noul("Is a refund requested?")}
+     ) do
+  {:ok, response} -> response.model
+  {:error, error} -> {:error, error.kind, error.status}
+end
 ```
 
-Record the returned `response.model` alongside the requested name when
-comparing results. A model change can shift probabilities and confidence
-even when the result types stay the same. Check existing thresholds against
-labeled examples before switching a production pin.
+The example returns the model ID on success. Record it alongside the
+requested name when comparing results. A model change can shift probabilities
+and confidence even when the result types stay the same. Check existing
+thresholds against labeled examples before switching a production pin.
 
 ### Discover names
 
 ```elixir
-{:ok, models} = TypeSafe.list_models(MyApp.TypeSafe)
+case TypeSafe.list_models(MyApp.TypeSafe) do
+  {:ok, models} ->
+    for model <- models, do: {model.name, model.release_date, model.description}
 
-for %TypeSafe.Model{name: name, release_date: date, description: description} <- models do
-  {name, date, description}
+  {:error, error} ->
+    {:error, error.kind, error.status}
 end
 ```
 
 This authenticated `GET /v1/models` uses the client's endpoint, pool, timeout,
-response limit and retry policy. It returns a list of structs with string
-fields or `{:error, %TypeSafe.Error{}}`. The client preserves `release_date`
+response limit and retry policy. It returns `{:ok, models}` with a list of `TypeSafe.Model` structs or
+`{:error, %TypeSafe.Error{}}`. The client preserves `release_date`
 as supplied, either an ISO 8601 date or a timestamp with a UTC offset.
 The list may contain only aliases.
 You can still pass an exact ID, a custom model or a future release directly.
@@ -75,16 +79,30 @@ The client never calls discovery implicitly or falls back to another model.
 
 If a transcript exceeds the usual token limits, set `long_context: true`
 on that call. The client sends `TypeSafe-Danger-Zone-Long-Context: true`
-for that request only. Replace `transcript.txt` with the path to your file.
+for that request only. Try a short sample first to keep token usage low.
+This example builds the transcript in memory.
 
 ```elixir
-TypeSafe.system_one(MyApp.TypeSafe,
-  state: File.read!("transcript.txt"),
-  questions: %{"deadline" => TypeSafe.noul("Was a deadline agreed?")},
-  long_context: true,
-  timeout: 60_000
-)
+transcript = """
+Customer: Can you finish the migration by Friday?
+Support: Yes, we'll finish by Friday at noon.
+Customer: Thanks for confirming.
+"""
+
+case TypeSafe.system_one(MyApp.TypeSafe,
+       state: transcript,
+       questions: %{"deadline" => TypeSafe.noul("Was a deadline agreed?")},
+       long_context: true,
+       timeout: 60_000
+     ) do
+  {:ok, response} -> response.answers["deadline"].noul
+  {:error, error} -> {:error, error.kind, error.status}
+end
 ```
+
+A number close to 1 means the model found an agreement. To try a longer
+transcript, replace the sample assignment with
+`transcript = File.read!("transcript.txt")` using your own file path.
 
 The default limits are 64k tokens for state plus all questions and 32k
 for state plus any one question. Opting in raises both to 262k. The server
@@ -155,25 +173,29 @@ meets an illustrative threshold.
 ```elixir
 ref = Base.url_encode64(:crypto.strong_rand_bytes(18))
 
-{:ok, response} =
-  TypeSafe.system_one(MyApp.TypeSafe,
-    model: "jev-1.16.0",
-    state: %{photo: ref},
-    assets: %{ref => TypeSafe.image(File.read!("red-square.png"), :png)},
-    questions: %{
-      "present" => TypeSafe.noul("Is a red square visible?"),
-      "location" => TypeSafe.box("Locate the red square.")
-    }
-  )
+case TypeSafe.system_one(MyApp.TypeSafe,
+       model: "jev-1.16.0",
+       state: %{photo: ref},
+       assets: %{ref => TypeSafe.image(File.read!("red-square.png"), :png)},
+       questions: %{
+         "present" => TypeSafe.noul("Is a red square visible?"),
+         "location" => TypeSafe.box("Locate the red square.")
+       }
+     ) do
+  {:ok, response} ->
+    if response.answers["present"].noul >= 0.9 do
+      location = response.answers["location"]
+      %{box: location.box, confidence: location.confidence}
+    else
+      :needs_review
+    end
 
-# Example threshold only. Calibrate on your own images.
-if response.answers["present"].noul >= 0.9 do
-  %TypeSafe.Answer.Box{box: edges, confidence: confidence} = response.answers["location"]
-  %{box: edges, confidence: confidence}
-else
-  :needs_review
+  {:error, error} ->
+    {:error, error.kind, error.status}
 end
 ```
+
+The `0.9` threshold is illustrative. Calibrate it on your own images.
 
 The sample square starts 80 pixels from the left and top and ends at
 240 pixels on both axes. Its exact edges are `0.25` and `0.75`. The model

@@ -67,6 +67,45 @@ Calling `classify/1` still uses the real client. Tests call `classify/2`
 with a function that checks the client name and options and returns
 a controlled result.
 
+### Complete testable inbox
+
+If you prefer to copy the whole module, replace `lib/my_app/inbox.ex`
+with this version. It includes both edits above.
+
+```elixir
+defmodule MyApp.Inbox do
+  def classify(message, evaluate \\ &TypeSafe.system_one/2) do
+    questions = %{
+      "team" =>
+        TypeSafe.choice("Which team should handle this ticket?", %{
+          "billing" => "Charges, invoices and refunds",
+          "technical" => "Problems using the product"
+        }),
+      "refund" => TypeSafe.noul("Does the customer ask for a refund?")
+    }
+
+    case evaluate.(MyApp.TypeSafe,
+           state: %{message: message},
+           questions: questions,
+           retry: [max_attempts: 1]
+         ) do
+      {:ok, response} ->
+        {:ok,
+         %{
+           team: response.answers["team"].choice,
+           refund_probability: response.answers["refund"].noul,
+           model: response.model
+         }}
+
+      {:error, error} ->
+        {:error, error}
+    end
+  end
+end
+```
+
+### Check success and failure
+
 Create `test/inbox_test.exs` in the example application.
 
 ```elixir
@@ -132,8 +171,8 @@ body = JSON.encode!(%{
   usage: %{input_tokens: 20, output_tokens: 2}
 })
 
-{:ok, response} = TypeSafe.Response.decode(body, schema)
-response.answers["refund"].noul
+{:ok, decoded} = TypeSafe.Response.decode(body, schema)
+decoded.answers["refund"].noul
 ```
 
 The result is `0.99`. The decoder checks that each answer matches its

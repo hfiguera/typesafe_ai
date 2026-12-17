@@ -33,11 +33,8 @@ team = TypeSafe.choice("Who should handle this?", %{
 ```
 
 Supply 1–255 options. A description can be `nil` if the label is clear by
-itself. The answer's `choice` is one of these exact strings. To inspect the
-probability of the selected team, use `answer.probabilities[answer.choice]`.
-The service also reports `answer.confidence`, a separate measure derived
-from the distribution. [Compare probability and confidence](responses.md#probability-and-confidence)
-using an example where two teams are plausible.
+itself. The selected label will be one of these exact strings. The answer
+also includes a probability for each label and a separate confidence value.
 
 ## Rank urgency with Score
 
@@ -56,9 +53,8 @@ These levels have indices 0, 1 and 2. A score of `1.4` falls between
 “today” and “immediate”. It is a weighted average. For example, probabilities
 of 0.1, 0.4 and 0.5 give `0 * 0.1 + 1 * 0.4 + 2 * 0.5 = 1.4`.
 
-Read `answer.legend["1"]` and `answer.probabilities["1"]` for the middle
-level. Both maps use string keys. Adding a level changes the scale, so
-recheck any thresholds when you change the question.
+Adding a level changes the scale, so recheck any thresholds when you
+change the question.
 
 ## Estimate a yes answer with Noul
 
@@ -73,7 +69,7 @@ refund = TypeSafe.noul("Does the customer ask for a refund?", %{
 ```
 
 The optional map must contain exactly `"true"` and `"false"`. A value of
-`0.98` in `answer.noul` means the model estimates a 98% probability of yes.
+`0.98` means the model estimates a 98% probability of yes.
 There is no separate confidence field. In Elixir even `0.0` is truthy, so
 compare the value with a threshold before using it in an `if`.
 
@@ -94,16 +90,49 @@ result = TypeSafe.system_one(MyApp.TypeSafe,
 
 case result do
   {:ok, %{answers: answers}} ->
-    {answers["team"].choice, answers["urgency"].score, answers["refund"].noul}
+    team_answer = answers["team"]
+    urgency_answer = answers["urgency"]
+    refund_answer = answers["refund"]
+
+    {team_answer.choice, urgency_answer.score, refund_answer.noul}
 
   {:error, error} ->
     {:error, error.kind, error.status}
 end
 ```
 
-A possible result is `{"billing", 1.4, 0.98}`. Keep question IDs as strings
-when reading the response. Use labeled examples from your own application
-to decide when to automate a decision and when to ask for review.
+A possible result is `{"billing", 1.4, 0.98}`. The variables ending in
+`_answer` belong to the success branch. The original `team`, `urgency`
+and `refund` variables still hold the questions.
+
+### Inspect the answers in IEx
+
+Run this block with the same `result` to see how close the decision was.
+It makes no new request. Use the result from the three-question example
+above because the quick start has no urgency question.
+
+```elixir
+case result do
+  {:ok, %{answers: answers}} ->
+    team_answer = answers["team"]
+    urgency_answer = answers["urgency"]
+
+    %{
+      team_probability: team_answer.probabilities[team_answer.choice],
+      team_confidence: team_answer.confidence,
+      middle_level: urgency_answer.legend["1"],
+      middle_probability: urgency_answer.probabilities["1"]
+    }
+
+  {:error, error} ->
+    {:error, error.kind, error.status}
+end
+```
+
+The legend and probability maps use string keys. For the scale above,
+`"1"` refers to the second level, “Needs a reply today”. [Compare
+probability and confidence](responses.md#probability-and-confidence)
+and use labeled tickets to decide when to ask for human review.
 
 If one question depends on the answer to another, make a second request
 with that answer in the new state. For independent tickets, use

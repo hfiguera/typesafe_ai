@@ -71,7 +71,9 @@ A result like `{"billing", 0.99}` means the model chose the billing team and
 estimated a 99% probability that the customer asked for a refund. Your app
 decides what to do next. The evaluation itself never issues a refund.
 
-To [inspect the full response](guides/responses.md), enter `result` in IEx.
+To [inspect the full response](guides/responses.md#handle-a-live-result), enter
+`result` in IEx. The `response` variable is local to the success branch.
+
 Keep this session open to try the other guides. They use the same client
 name, `MyApp.TypeSafe`. If you get `{:error, :http, 401}`, set the correct key
 in your shell and start a fresh IEx session. See [troubleshooting](guides/errors-and-retries.md#troubleshooting)
@@ -86,6 +88,10 @@ In the project, use `iex -S mix` and go straight to
 [the request](#ask-about-a-ticket). Your application starts the client for you.
 
 ## Choose a question
+
+In the table, `answer` is the result for one question. For example, inside
+the success branch above, `answer = response.answers["team"]` gives you
+the Choice answer and `answer.choice` gives you the selected team.
 
 | What you want to know | Helper | What you read |
 | --- | --- | --- |
