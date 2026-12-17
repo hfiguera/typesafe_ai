@@ -47,7 +47,42 @@ defmodule LockedUpgradeTest do
     for batch <- pending, do: resume_pending(batch, scenario)
     check_results(pending)
 
-    check_clients(clients, http1, if(scenario == "client_only", do: :reuse, else: :replace))
+    reuse = scenario in ["client_only", "lookup_client", "early_old"]
+    check_clients(clients, http1, if(reuse, do: :reuse, else: :replace))
+
+    if scenario in ["early_old", "early_new"] do
+      for {client, sockets} <- http1, do: check_early_response(client, map_size(sockets))
+    end
+  end
+
+  # Block a genuine 0.1.1 caller inside GenServer.whereis/1 until a caller
+  # running the new pool code has used the same registration.
+  def whereis_name({owner, pid}) do
+    pause(owner)
+    pid
+  end
+
+  defp upgrade(build, scenario, clients, http1)
+       when scenario in ["lookup_client", "lookup_full"] do
+    pending =
+      for {client, _} <- http1 do
+        task = evaluate({:via, __MODULE__, {self(), client}}, "old caller")
+        await_workers([task.pid])
+        {client, task}
+      end
+
+    load_release(
+      build,
+      if(scenario == "lookup_client", do: @client, else: @client ++ @dependencies)
+    )
+
+    for {client, task} <- pending do
+      assert {:ok, _} = Task.await(evaluate(client, "new caller"))
+      send(task.pid, :continue)
+      assert {:ok, _} = Task.await(task)
+    end
+
+    clients
   end
 
   defp upgrade(build, "staged_split", clients, http1) do
@@ -141,7 +176,8 @@ defmodule LockedUpgradeTest do
   defp upgrade(build, scenario, clients, _http1) do
     apps =
       case scenario do
-        "client_only" -> @client
+        mode when mode in ["client_only", "early_old"] -> @client
+        "early_new" -> @dependencies ++ @client
         mode when mode in ["staged", "staged_busy", "staged_response"] -> @dependencies
         mode when mode in ["idle", "busy", "response", "staged_full"] -> @dependencies ++ @client
       end
@@ -199,8 +235,18 @@ defmodule LockedUpgradeTest do
   end
 
   defp start_fixture(:http1) do
-    handler = fn _ -> {:reply, 200, TestServer.success(), []} end
-    start_supervised!(Supervisor.child_spec({TestServer, handler: handler}, id: :http1))
+    owner = self()
+
+    handler = fn request ->
+      if byte_size(request.body) > 200_000 or JSON.decode!(request.body)["state"] == "follow-up" do
+        send(owner, {:completed, self()})
+      end
+
+      {:reply, 200, TestServer.success(), []}
+    end
+
+    opts = [handler: handler, before_body: &before_body(owner, &1, &2)]
+    start_supervised!(Supervisor.child_spec({TestServer, opts}, id: :http1))
   end
 
   defp start_fixture(:http2) do
@@ -216,6 +262,70 @@ defmodule LockedUpgradeTest do
        ],
        handler: {:raw, fn transport, socket -> H2Server.serve(transport, socket, owner) end}}
     )
+  end
+
+  defp before_body(owner, socket, size) when size > 200_000 do
+    send(owner, {:upload_started, self()})
+
+    receive do
+      {:reply, bytes} -> :ok = :gen_tcp.send(socket, bytes)
+    after
+      5_000 -> raise "missing early response"
+    end
+  end
+
+  defp before_body(_, _, _), do: :ok
+
+  defp early_reply(bytes) do
+    assert_receive {:upload_started, server}, 3_000
+    send(server, {:reply, bytes})
+    server
+  end
+
+  defp follow_up(client) do
+    assert {:ok, _} = Task.await(evaluate(client, "follow-up", retry: [max_attempts: 1]))
+    assert_receive {:completed, peer}
+    peer
+  end
+
+  defp check_early_response(client, size) do
+    workers = Map.keys(sockets(client, size))
+    for worker <- workers, do: TestServer.prioritize_response(worker, :headers)
+    large = :binary.copy("a", 200_000)
+
+    # Each accepted socket has its own fixture process. Compare those peers
+    # in round-robin order, with transport retries disabled on every call.
+    rejected =
+      for _ <- 1..size do
+        task = evaluate(client, large, retry: [max_attempts: 1])
+        peer = early_reply("HTTP/1.1 413 Too Large\r\nContent-Length: 0\r\n\r\n")
+        assert {:error, %{kind: :http, status: 413}} = Task.await(task)
+        peer
+      end
+
+    fresh = for _ <- workers, do: follow_up(client)
+    assert Enum.uniq(fresh) == fresh
+    assert Enum.all?(fresh, &(&1 not in rejected))
+
+    # The retry gets a new connection. Continue must let the entire body
+    # arrive on that socket and allow another evaluation to reuse it.
+    retried =
+      for previous <- fresh do
+        task = evaluate(client, large, retry: [max_attempts: 2, retry_transport: false])
+
+        assert ^previous =
+                 early_reply("HTTP/1.1 429 Busy\r\nRetry-After: 0\r\nContent-Length: 0\r\n\r\n")
+
+        peer = early_reply("HTTP/1.1 100 Continue\r\n\r\n")
+        refute peer == previous
+        assert {:ok, _} = Task.await(task)
+        assert_receive {:completed, ^peer}
+        peer
+      end
+
+    for peer <- retried, do: assert(^peer = follow_up(client))
+    for worker <- workers, do: assert(Process.alive?(worker))
+    refute_received :response_priority_failed
   end
 
   defp warm(protocol) do

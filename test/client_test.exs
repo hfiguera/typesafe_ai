@@ -81,7 +81,7 @@ defmodule TypeSafe.ClientTest do
 
   test "retry wait cannot extend the overall deadline" do
     client = start_client(fn _request -> {:reply, 529, "{}", [{"retry-after", "10"}]} end)
-    prioritize_response(client)
+    TestServer.prioritize_response(client)
 
     assert {:error, %Error{kind: :timeout, message: "Retry would exceed request deadline"}} =
              evaluate(client, timeout: 5_000)
@@ -99,7 +99,7 @@ defmodule TypeSafe.ClientTest do
           {:reply, 200, TestServer.success(), []}
         end)
 
-      prioritize_response(client)
+      TestServer.prioritize_response(client)
       state = String.duplicate("x", unquote(size))
       assert {:ok, _response} = evaluate(client, state: state)
       assert {:ok, _response} = evaluate(client, state: state)
@@ -109,6 +109,42 @@ defmodule TypeSafe.ClientTest do
       assert JSON.decode!(first.body)["state"] == state
       refute_received :response_priority_failed
     end
+  end
+
+  test "a fragmented early HTTP/1 error drains before queued work reconnects" do
+    owner = self()
+
+    before_body = fn socket, size ->
+      if size > 200_000 do
+        :ok = :gen_tcp.send(socket, "HTTP/1.1 413 Too Large\r\nContent-Length: 4\r\n\r\nno")
+        send(owner, {:partial, self()})
+
+        receive do
+          :finish -> :ok = :gen_tcp.send(socket, "pe")
+        after
+          3_000 -> raise "missing release"
+        end
+      end
+    end
+
+    handler = fn request ->
+      send(owner, {:complete, JSON.decode!(request.body)["state"]})
+      {:reply, 200, TestServer.success(), []}
+    end
+
+    server = start_supervised!({TestServer, handler: handler, before_body: before_body})
+    client = start_supervised!({Client, api_key: "fixture", base_url: TestServer.url(server)})
+    TestServer.prioritize_response(client, :headers)
+    first = Task.async(fn -> evaluate(client, state: String.duplicate("x", 200_000)) end)
+    assert_receive {:partial, peer}, 2_000
+    queued = Task.async(fn -> evaluate(client, state: "queued") end)
+    wait_pending(client, 2)
+    send(peer, :finish)
+    assert {:error, %Error{kind: :http, status: 413}} = Task.await(first)
+    assert {:ok, _} = Task.await(queued)
+    assert_received {:complete, "queued"}
+    refute_received {:complete, _}
+    refute_received :response_priority_failed
   end
 
   test "bounds the queue and expires queued requests independently" do
@@ -299,41 +335,6 @@ defmodule TypeSafe.ClientTest do
     GenServer.stop(client)
     assert {:error, %Error{kind: :unavailable}} = Task.await(task)
     assert Process.read_timer(request.timer) == false
-  end
-
-  # Force a valid scheduling order: a response to the final body bytes arrives
-  # before a queued EOF continuation. No sleeps or production hooks are needed.
-  defp prioritize_response(client) do
-    :ok = :sys.install(client, {&prioritize_response/3, self()})
-  end
-
-  defp prioritize_response(owner, {:noreply, %{conn: %Mint.HTTP1{}, requests: requests}}, _name) do
-    case Enum.find(requests, fn {_id, request} -> request.upload == "" end) do
-      {id, _request} -> reorder_upload(id, owner)
-      nil -> :ok
-    end
-
-    owner
-  end
-
-  defp prioritize_response(owner, _event, _name), do: owner
-
-  defp reorder_upload(id, owner) do
-    receive do
-      {:upload, ^id} = upload ->
-        receive_response(owner)
-        send(self(), upload)
-    after
-      2_000 -> send(owner, :response_priority_failed)
-    end
-  end
-
-  defp receive_response(owner) do
-    receive do
-      {:tcp, _socket, _data} = response -> send(self(), response)
-    after
-      2_000 -> send(owner, :response_priority_failed)
-    end
   end
 
   defp wait_retry_timer(client, attempts \\ 100)

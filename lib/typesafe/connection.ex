@@ -35,6 +35,55 @@ defmodule TypeSafe.Connection do
 
   def prepare_fresh(conn), do: conn
 
+  # Mint 1.10 only starts parsing HTTP/1 responses at :eof. For our fixed
+  # Content-Length uploads that transition writes no bytes. Start the parser
+  # on early data and keep the writer available for informational responses.
+  # Newer Mint already installs the reader when it sends the headers.
+  def stream(conn, message) do
+    case legacy_upload(conn, message) do
+      nil ->
+        Mint.HTTP.stream(conn, message)
+
+      ref ->
+        {:ok, reader} = Mint.HTTP.stream_request_body(conn, ref, :eof)
+        reader |> Mint.HTTP.put_private(:typesafe_writer, conn) |> Mint.HTTP.stream(message)
+    end
+  end
+
+  defp legacy_upload(
+         %Mint.HTTP1{
+           socket: socket,
+           request: nil,
+           streaming_request: %{state: {:stream_request, :identity}, ref: ref}
+         },
+         {tag, socket, bytes}
+       )
+       when tag in [:tcp, :ssl] and is_binary(bytes),
+       do: ref
+
+  defp legacy_upload(_, _), do: nil
+
+  def body_window(conn, ref) do
+    writer = Mint.HTTP.get_private(conn, :typesafe_writer, conn)
+    Mint.HTTP.request_body_window(writer, ref)
+  end
+
+  def stream_body(conn, ref, data) do
+    case Mint.HTTP.get_private(conn, :typesafe_writer) do
+      nil ->
+        Mint.HTTP.stream_request_body(conn, ref, data)
+
+      _writer when data == :eof ->
+        # The response parser was already started. Do not enqueue it twice.
+        {:ok, Mint.HTTP.delete_private(conn, :typesafe_writer)}
+
+      writer ->
+        with {:ok, writer} <- Mint.HTTP.stream_request_body(writer, ref, data) do
+          {:ok, Mint.HTTP.put_private(conn, :typesafe_writer, writer)}
+        end
+    end
+  end
+
   # Compare layouts only when connecting or when the loaded code changes.
   # Never try to rebuild a peer's compression table.
   def compatible?(%Mint.HTTP2{} = conn) do

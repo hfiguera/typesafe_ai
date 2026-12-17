@@ -78,6 +78,15 @@ integer seconds or an HTTP date, takes precedence even above `:max_delay`.
 Every attempt and wait shares the original deadline; it is never reset. If the
 delay cannot fit in the remaining time, the call returns `:timeout` immediately.
 
+## Early HTTP/1 responses
+
+A server can respond before the client finishes uploading a request.
+`100 Continue` lets the upload proceed. A final response stops the upload
+and the client reads the response before closing that connection. For
+example, an early `413` returns an `:http` error with status 413. An early
+`429` follows the configured retry policy. Retries and queued requests use a
+fresh connection on the same worker, even when transport retries are disabled.
+
 ## Transport replay
 
 Failure to establish a connection is returned directly. Once a request has been

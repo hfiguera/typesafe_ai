@@ -39,24 +39,19 @@ defmodule TypeSafe.HotUpgradeTest do
     end
   end
 
-  # A code reload leaves the 0.1.1 registration in its original owner.
-  # Recreate it there without replacing modules globally during ExUnit.
+  # Leave only the original PID entry, as on a 0.1.1 worker at hot load.
   defp legacy_route(client) do
-    [{owner, current}] = Registry.lookup(PoolRegistry, client)
-
-    legacy =
-      case current do
-        {:connection, model, :custom} -> {:connection, model}
-        {counter, size, model, :custom} -> {counter, size, model}
-      end
+    [{owner, legacy}] = Registry.lookup(PoolRegistry, client)
+    current = Tuple.insert_at(legacy, tuple_size(legacy), :custom)
+    assert [{^owner, ^current}] = Registry.lookup(PoolRegistry, {:route, client})
 
     :sys.replace_state(owner, fn state ->
-      Registry.update_value(PoolRegistry, client, fn _ -> legacy end)
+      Registry.unregister(PoolRegistry, {:route, client})
       state
     end)
 
-    assert [{^owner, ^legacy}] = Registry.lookup(PoolRegistry, client)
-    {owner, current}
+    assert [] = Registry.lookup(PoolRegistry, {:route, client})
+    {owner, legacy, current}
   end
 
   for size <- [1, 2] do
@@ -75,13 +70,16 @@ defmodule TypeSafe.HotUpgradeTest do
           request.socket
         end
 
-      route = legacy_route(client)
+      {owner, legacy, current} = legacy_route(client)
       assert {:ok, _} = evaluate(client, long_context: true)
       assert_receive {:request, _, post}
       assert post.socket == hd(sockets)
       assert JSON.decode!(post.body)["model"] == "jev-1.13.0"
       assert post.headers["typesafe-danger-zone-long-context"] == "true"
-      assert [^route] = Registry.lookup(PoolRegistry, client)
+      assert [{^owner, ^legacy}] = Registry.lookup(PoolRegistry, client)
+      assert [{^owner, ^current}] = Registry.lookup(PoolRegistry, {:route, client})
+      # Another first caller may already have read the same legacy entry.
+      assert [{^owner, ^current}] = GenServer.call(owner, {:upgrade_route, client})
 
       assert {:ok, []} = TypeSafe.list_models(client)
       assert_receive {:request, _, get}

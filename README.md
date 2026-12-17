@@ -282,8 +282,9 @@ test [hot upgrades](guides/configuration.md#hot-upgrades-from-0-1-1). The
 script builds that release and the current source using their respective
 production lockfiles in temporary directories. It may download Hex packages.
 Each scenario uses a separate VM and local fixtures. Tests cover single
-clients and pools during staged upgrades, including dependency changes
-while Mint is sending a request or decoding HTTP/2 headers. Hex may flag
+clients and pools during staged upgrades, including calls that span a
+client name lookup, early HTTP/1 responses on both versions of Mint, and
+dependency changes during HTTP/2 sends and header decoding. Hex may flag
 advisories in the historical build.
 
 An opt-in smoke script makes **one real, billable evaluation** with the three

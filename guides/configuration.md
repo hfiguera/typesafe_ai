@@ -134,9 +134,10 @@ and upgrade the dependencies later. If you split the dependency upgrade, load
 HPAX 1.1.1 before Mint 1.12.1. Mint 1.12 requires HPAX 1.1 or later in the 1.x
 series. The original 0.1.1 client cannot detect dependency changes on its own.
 
-A single client and every pool worker keep their PIDs. The first call updates
-the Registry entry using the worker's endpoint configuration. The pool keeps
-its round-robin counter.
+A single client and every pool worker keep their PIDs. The first call through
+the new client registers a separate route with the worker's endpoint settings.
+Callers still resolving a client name in 0.1.1 can finish using the original
+route. Both routes share the same round-robin counter for a pool.
 
 For a staged upgrade under load, let callbacks running the old client code
 finish before replacing Mint or HPAX. Once the new client is running, workers

@@ -15,6 +15,9 @@
   a hot upgrade from 0.1.1, including staged upgrades that load TypeSafe
   first. Handle Mint and HPAX upgrades during concurrent requests, reconnect
   affected sockets and report interrupted evaluations without replaying them.
+- Preserve 0.1.1 routing for calls already resolving a client name during an
+  upgrade. Honor early HTTP/1 responses and reconnect before the next request
+  when the server ends an upload early.
 
 ## 0.1.1 — 2026-09-17
 

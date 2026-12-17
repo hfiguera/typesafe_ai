@@ -150,15 +150,12 @@ defmodule TypeSafe.Client do
 
   @impl true
   def init({config, pool, routing}) do
-    # A pre-upgrade supervisor can restart worker zero with its old child spec.
-    routing = upgrade_route(routing, config)
-    {:ok, _owner} = Registry.register(TypeSafe.PoolRegistry, pool, routing)
+    Pool.register(pool, routing, config)
     init(config)
   end
 
   def init(config) do
-    routing = {:connection, config.model, Config.endpoint_type(config)}
-    {:ok, _owner} = Registry.register(TypeSafe.PoolRegistry, self(), routing)
+    Pool.register(self(), {:connection, config.model}, config)
 
     {:ok,
      %{
@@ -172,15 +169,6 @@ defmodule TypeSafe.Client do
        queue: :queue.new()
      }}
   end
-
-  defp upgrade_route({:connection, model}, config),
-    do: {:connection, model, Config.endpoint_type(config)}
-
-  defp upgrade_route({counter, size, model}, config) when is_integer(size),
-    do: {counter, size, model, Config.endpoint_type(config)}
-
-  # Concurrent first calls can all have observed the same old registration.
-  defp upgrade_route(current, _config), do: current
 
   @impl true
   def code_change(_old_version, state, _extra), do: {:ok, check_transport(state)}
@@ -225,10 +213,7 @@ defmodule TypeSafe.Client do
   def handle_call(message, from, state), do: call(message, from, check_transport(state))
 
   defp call({:upgrade_route, key}, _from, state) do
-    case Registry.update_value(TypeSafe.PoolRegistry, key, &upgrade_route(&1, state.config)) do
-      {route, _previous} -> {:reply, [{self(), route}], state}
-      :error -> {:reply, [], state}
-    end
+    {:reply, Pool.upgrade_route(key, state.config), state}
   end
 
   defp call({:evaluate, request}, from, state) do
@@ -310,7 +295,7 @@ defmodule TypeSafe.Client do
   end
 
   defp info(message, %{conn: conn} = state) when not is_nil(conn) do
-    case transport(state, &Mint.HTTP.stream(&1, message)) do
+    case transport(state, &Connection.stream(&1, message)) do
       :stale ->
         {:noreply, retire_transport(state)}
 
@@ -492,6 +477,11 @@ defmodule TypeSafe.Client do
       %{deadline: deadline} when deadline <= current_time ->
         abandon(state, id, {:error, Error.new(:timeout, "Request deadline exceeded")})
 
+      # A final HTTP/1 response can span several socket messages. Stop
+      # writing while the response drains, but continue after a 1xx.
+      %{status: status} when is_struct(state.conn, Mint.HTTP1) and status in 200..999 ->
+        state
+
       %{upload: body, ref: ref, upload_scheduled: false, input: %{body: original}}
       when is_binary(body) ->
         upload_chunk(state, id, ref, body, original)
@@ -507,7 +497,7 @@ defmodule TypeSafe.Client do
         do: @buffered_upload_chunk_bytes,
         else: @upload_chunk_bytes
 
-    case transport(state, &Mint.HTTP.request_body_window(&1, ref)) do
+    case transport(state, &Connection.body_window(&1, ref)) do
       :stale -> retire_transport(state)
       window -> send_chunk(state, id, body, max(0, min(byte_size(body), min(window, budget))))
     end
@@ -520,7 +510,7 @@ defmodule TypeSafe.Client do
     rest = binary_part(body, size, byte_size(body) - size)
     data = if body == "", do: :eof, else: chunk
 
-    case transport(state, &Mint.HTTP.stream_request_body(&1, state.requests[id].ref, data)) do
+    case transport(state, &Connection.stream_body(&1, state.requests[id].ref, data)) do
       :stale ->
         retire_transport(state)
 
@@ -582,6 +572,14 @@ defmodule TypeSafe.Client do
     r = state.requests[id]
     state = %{state | refs: Map.delete(state.refs, ref)}
     state = put_in(state.requests[id].ref, nil)
+
+    # The peer has replied before we finished the declared request body.
+    # Its socket cannot carry a retry or another request. Detach the stream
+    # first so disconnect/1 preserves the actual response and retry policy.
+    state =
+      if is_binary(r.upload) and Mint.HTTP.protocol(state.conn) == :http1,
+        do: disconnect(state),
+        else: state
 
     cond do
       r.deadline <= now() ->
