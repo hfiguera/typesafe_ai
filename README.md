@@ -8,8 +8,8 @@ TypeSafe is an Elixir client for the [TypeSafe AI](https://docs.typesafe.ai)
 System One API, designed for latency-sensitive applications. Evaluate shared
 state with Choice, Score, Noul and Box questions, and receive validated, typed answers.
 
-The development version adds [Jev model discovery, images, Box and long context](guides/models-and-images.md).
-These features are not included in the 0.1.1 Hex package.
+Version 0.2.0 adds [model discovery, image inputs and long context](guides/models-and-images.md)
+for Jev 1.13, 1.14 and 1.16. Use Box on Jev 1.14 or 1.16 to locate a target in an image.
 
 Reusable, supervised HTTP/1 and HTTP/2 connections, bounded concurrency and queues,
 request deadlines, configurable retries, and telemetry give you explicit control
@@ -34,10 +34,10 @@ Start with [Getting started](guides/getting-started.md), then see
 Add `typesafe_ai` to your application's dependencies in `mix.exs`:
 
 ```elixir
-{:typesafe_ai, "~> 0.1.1"}
+{:typesafe_ai, "~> 0.2.0"}
 ```
 
-To use the development version from GitHub instead:
+To track the development branch on GitHub instead:
 
 ```elixir
 {:typesafe_ai, git: "https://github.com/hfiguera/typesafe_ai.git", branch: "main"}
