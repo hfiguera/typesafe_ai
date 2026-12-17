@@ -164,7 +164,7 @@ defmodule TypeSafe.Client do
      %{
        config: config,
        conn: nil,
-       transport_checked: true,
+       transport_generation: nil,
        connector: nil,
        requests: %{},
        refs: %{},
@@ -185,39 +185,44 @@ defmodule TypeSafe.Client do
   @impl true
   def code_change(_old_version, state, _extra), do: {:ok, check_transport(state)}
 
-  # Plain module replacement skips code_change/3. Check each existing worker
-  # before its first callback, including a socket event or an upload continuation.
+  # A dependency can be replaced without a Client code_change/3 callback,
+  # including between the first and subsequent messages on a live socket.
+  defp check_transport(%{conn: nil} = state), do: state
+
   defp check_transport(state) do
-    state = Map.put(state, :transport_checked, true)
+    generation = Connection.generation(state.conn)
 
-    if is_nil(state.conn) or Connection.compatible?(state.conn) do
-      state
-    else
-      Connection.discard(state.conn, state.config)
-
-      # Only dispatched calls have a stream ref. Their outcome is unknown:
-      # an upgrade must never submit them again. Keep the queue and backoff timers.
-      error = Error.new(:transport, "Transport upgraded; evaluation may have been processed")
-
-      state.refs
-      |> Map.values()
-      |> Enum.reduce(%{state | conn: nil}, &finish(&2, &1, {:error, error}))
-      |> pump()
+    cond do
+      Map.get(state, :transport_generation) == generation -> state
+      Connection.compatible?(state.conn) -> Map.put(state, :transport_generation, generation)
+      true -> retire_transport(state)
     end
   end
 
-  @impl true
-  def handle_call(message, from, state) when not is_map_key(state, :transport_checked),
-    do: handle_call(message, from, check_transport(state))
+  defp retire_transport(state) do
+    Connection.discard(state.conn, state.config)
 
-  def handle_call({:upgrade_route, key}, _from, state) do
+    # Only dispatched calls have a stream ref. Their outcome is unknown:
+    # an upgrade must never submit them again. Keep the queue and backoff timers.
+    error = Error.new(:transport, "Transport upgraded; evaluation may have been processed")
+
+    state.refs
+    |> Map.values()
+    |> Enum.reduce(%{state | conn: nil}, &finish(&2, &1, {:error, error}))
+    |> pump()
+  end
+
+  @impl true
+  def handle_call(message, from, state), do: call(message, from, check_transport(state))
+
+  defp call({:upgrade_route, key}, _from, state) do
     case Registry.update_value(TypeSafe.PoolRegistry, key, &upgrade_route(&1, state.config)) do
       {route, _previous} -> {:reply, [{self(), route}], state}
       :error -> {:reply, [], state}
     end
   end
 
-  def handle_call({:evaluate, request}, from, state) do
+  defp call({:evaluate, request}, from, state) do
     capacity = limit(state) + state.config.max_queue
 
     if map_size(state.requests) < capacity do
@@ -228,33 +233,38 @@ defmodule TypeSafe.Client do
   end
 
   @impl true
-  def handle_info(message, state) when not is_map_key(state, :transport_checked),
-    do: handle_info(message, check_transport(state))
+  def handle_info(message, state), do: info(message, check_transport(state))
 
-  def handle_info({:typesafe_connected, pid, result}, %{connector: {pid, monitor}} = state) do
+  defp info({:typesafe_connected, pid, result}, %{connector: {pid, monitor}} = state) do
     Process.demonitor(monitor, [:flush])
     state = %{state | connector: nil}
 
     case activate(result, state.config) do
-      {:ok, conn} -> {:noreply, pump(%{state | conn: conn})}
-      :stale -> {:noreply, pump(state)}
-      {:error, _reason} -> {:noreply, fail_waiting(state)}
+      {:ok, conn, generation} ->
+        state = Map.put(state, :transport_generation, generation)
+        {:noreply, pump(%{state | conn: conn})}
+
+      :stale ->
+        {:noreply, pump(state)}
+
+      {:error, _reason} ->
+        {:noreply, fail_waiting(state)}
     end
   end
 
-  def handle_info({:typesafe_connected, _pid, {:ok, conn}}, state) do
+  defp info({:typesafe_connected, _pid, {:ok, conn}}, state) do
     close(conn, state.config)
     {:noreply, state}
   end
 
-  def handle_info({:typesafe_connected, _pid, _result}, state), do: {:noreply, state}
+  defp info({:typesafe_connected, _pid, _result}, state), do: {:noreply, state}
 
-  def handle_info({:deadline, id}, state) do
+  defp info({:deadline, id}, state) do
     {:noreply,
      state |> abandon(id, {:error, Error.new(:timeout, "Request deadline exceeded")}) |> pump()}
   end
 
-  def handle_info({:retry, id}, state) do
+  defp info({:retry, id}, state) do
     case state.requests[id] do
       %{phase: :backoff} = request ->
         state = put_in(state.requests[id], %{request | phase: :queued, retry_timer: nil})
@@ -265,7 +275,7 @@ defmodule TypeSafe.Client do
     end
   end
 
-  def handle_info({:upload, id}, state) do
+  defp info({:upload, id}, state) do
     case state.requests[id] do
       %{phase: :inflight} ->
         state = put_in(state.requests[id].upload_scheduled, false)
@@ -276,21 +286,21 @@ defmodule TypeSafe.Client do
     end
   end
 
-  def handle_info(
-        {:DOWN, monitor, :process, _pid, _reason},
-        %{connector: {_worker, monitor}} = state
-      ) do
+  defp info(
+         {:DOWN, monitor, :process, _pid, _reason},
+         %{connector: {_worker, monitor}} = state
+       ) do
     {:noreply, fail_waiting(%{state | connector: nil})}
   end
 
-  def handle_info({:DOWN, monitor, :process, _pid, _reason}, state) do
+  defp info({:DOWN, monitor, :process, _pid, _reason}, state) do
     case Enum.find(state.requests, fn {_id, r} -> r.monitor == monitor end) do
       {id, _request} -> {:noreply, state |> abandon(id, :caller_down) |> pump()}
       nil -> {:noreply, state}
     end
   end
 
-  def handle_info(message, %{conn: conn} = state) when not is_nil(conn) do
+  defp info(message, %{conn: conn} = state) when not is_nil(conn) do
     case Mint.HTTP.stream(conn, message) do
       :unknown ->
         {:noreply, state}
@@ -303,7 +313,7 @@ defmodule TypeSafe.Client do
     end
   end
 
-  def handle_info(_message, state), do: {:noreply, state}
+  defp info(_message, state), do: {:noreply, state}
 
   @impl true
   def terminate(_reason, state) do
@@ -699,8 +709,11 @@ defmodule TypeSafe.Client do
 
   defp activate({:ok, conn}, config) do
     # The connector can finish after the worker has already upgraded.
+    generation = Connection.generation(conn)
+    conn = Connection.prepare_fresh(conn)
+
     if Connection.compatible?(conn) do
-      set_active(conn)
+      set_active(conn, generation)
     else
       Connection.discard(conn, config)
       :stale
@@ -709,10 +722,10 @@ defmodule TypeSafe.Client do
 
   defp activate(error, _config), do: error
 
-  defp set_active(conn) do
+  defp set_active(conn, generation) do
     case Mint.HTTP.set_mode(conn, :active) do
       {:ok, conn} ->
-        {:ok, conn}
+        {:ok, conn, generation}
 
       {:error, reason} ->
         Mint.HTTP.close(conn)

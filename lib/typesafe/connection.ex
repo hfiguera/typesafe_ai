@@ -2,9 +2,31 @@ defmodule TypeSafe.Connection do
   @moduledoc false
   alias TypeSafe.Config
 
-  # A hot load can replace Mint and HPAX while a socket is still open. Compare
-  # layouts with the loaded modules, not application metadata (which may still
-  # report the old version). Never try to rebuild a peer's compression table.
+  # These are the VM's fingerprints of the loaded BEAMs. Application versions
+  # can stay unchanged on a hot load. HPAX can change independently of Mint.
+  def generation(%Mint.HTTP2{encode_table: %table{}}),
+    do: {Mint.HTTP2.module_info(:md5), table.module_info(:md5)}
+
+  def generation(%Mint.HTTP1{}), do: Mint.HTTP1.module_info(:md5)
+  def generation(_unknown), do: :unknown
+
+  # Mint embeds HPAX.new(4096) in its compiled struct defaults. After an
+  # HPAX-only upgrade even a brand-new socket can start with stale tables.
+  # Only refresh pristine defaults on the passive connector handoff, before
+  # the first request. An active connection must be retired instead.
+  def prepare_fresh(%Mint.HTTP2{encode_table: table, decode_table: table} = conn) do
+    if not current_layout?(table) and table == struct(Mint.HTTP2).encode_table do
+      fresh = table.__struct__.new(table.protocol_max_table_size, table.huffman_encoding)
+      %{conn | encode_table: fresh, decode_table: fresh}
+    else
+      conn
+    end
+  end
+
+  def prepare_fresh(conn), do: conn
+
+  # Compare layouts only when connecting or when the loaded code changes.
+  # Never try to rebuild a peer's compression table.
   def compatible?(%Mint.HTTP2{} = conn) do
     current_layout?(conn) and current_layout?(conn.encode_table) and
       current_layout?(conn.decode_table)

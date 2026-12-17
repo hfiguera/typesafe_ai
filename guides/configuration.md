@@ -129,12 +129,20 @@ and scheduling; the default five-second task timeout is often too short.
 
 ## Hot upgrades from 0.1.1
 
-Load the TypeSafe and transport modules together. A single client and every
-pool worker keep their PIDs. The first call updates the Registry entry using
-the worker's endpoint configuration. The pool keeps its round-robin counter.
+Load TypeSafe and its transport dependencies together, or load TypeSafe first
+and upgrade the dependencies later. If you split the dependency upgrade, load
+HPAX 1.1.1 before Mint 1.12.1. Mint 1.12 requires HPAX 1.1 or later in the 1.x
+series. The original 0.1.1 client cannot detect dependency changes on its own.
 
-The client reuses compatible connections. When Mint or HPAX changes the
-connection layout, the worker retires the old socket and reconnects as needed.
+A single client and every pool worker keep their PIDs. The first call updates
+the Registry entry using the worker's endpoint configuration. The pool keeps
+its round-robin counter.
+
+Workers can serve requests between stages. Each worker checks for changes to
+the loaded transport modules before handling a call or socket message, even
+when the upgrade skips `code_change/3`. Compatible connections stay open.
+If Mint changes the connection layout or HPAX changes the HTTP/2 compression
+tables, the worker retires the affected socket and reconnects as needed.
 Queued evaluations and scheduled retries keep their original request bytes,
 deadlines and retry policy.
 

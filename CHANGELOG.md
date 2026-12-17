@@ -12,8 +12,9 @@
 - Preserve the `jev-latest` default, free-form model names, text question
   validation and the existing connection, retry and telemetry settings.
 - Keep single clients, pools, queued requests and scheduled retries across
-  a hot upgrade from 0.1.1. Reconnect when Mint or HPAX changes the connection
-  layout and report interrupted evaluations without replaying them.
+  a hot upgrade from 0.1.1, including staged upgrades that load TypeSafe
+  first. Reconnect when Mint or HPAX changes the connection layout and report
+  interrupted evaluations without replaying them.
 
 ## 0.1.1 — 2026-09-17
 
