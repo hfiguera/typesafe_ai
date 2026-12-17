@@ -4,21 +4,28 @@ defmodule TypeSafe.Client do
 
   ## Start once and reuse
 
-  Add this child to your application's supervision tree. Your application
-  reads the key and passes it to the client. See the
-  [setup walkthrough](guides/getting-started.md) for a complete example.
+  In a Mix application, follow [the supervision setup](guides/getting-started.md#2-start-one-client-with-your-application).
+  It reads the key in `config/runtime.exs` and sets `:typesafe` to `:disabled`
+  in tests. With that configuration in place, build the client children in
+  `MyApp.Application.start/2`.
 
   ```elixir
-  {TypeSafe.Client,
-   name: MyApp.TypeSafe,
-   api_key: System.fetch_env!("TYPESAFE_API_KEY")}
+  typesafe_children =
+    case Application.fetch_env!(:my_app, :typesafe) do
+      :disabled -> []
+      options -> [{TypeSafe.Client, Keyword.put(options, :name, MyApp.TypeSafe)}]
+    end
+
+  children = typesafe_children
   ```
+
+  Keep your other children in the list and pass it to the existing supervisor.
+  For a standalone session, follow [the IEx setup](guides/getting-started.md#standalone-setup).
 
   Use `MyApp.TypeSafe` as the first argument to `TypeSafe.system_one/2`
   or `TypeSafe.list_models/1`. The first request opens a connection and
   authenticates with the service. Starting the client only checks local
-  configuration. For scripts, `start_link/1` also returns a PID you can pass
-  to either function.
+  configuration.
 
   ## Which settings should I change?
 
@@ -63,12 +70,31 @@ defmodule TypeSafe.Client do
   @doc """
   Starts a client linked to the caller, usually through a supervisor.
 
-  In IEx or a script, keep the returned PID and reuse it across calls.
+  For the full setup, follow [standalone IEx](guides/getting-started.md#standalone-setup).
+  If you already have the library loaded and `TYPESAFE_API_KEY` set, start
+  the client below. If it is running, skip straight to the model lookup.
 
   ```elixir
-  {:ok, client} = TypeSafe.Client.start_link(api_key: System.fetch_env!("TYPESAFE_API_KEY"))
-  TypeSafe.list_models(client)
+  {:ok, _pid} =
+    TypeSafe.Client.start_link(name: MyApp.TypeSafe, api_key: System.fetch_env!("TYPESAFE_API_KEY"))
   ```
+
+  The following authenticated call checks that the service accepts the key.
+
+  ```elixir
+  TypeSafe.list_models(MyApp.TypeSafe)
+  ```
+
+  A second start with the same name returns `{:error, {:already_started, pid}}`.
+  Reuse that client for subsequent requests. To check which PID owns the
+  name, call `Process.whereis(MyApp.TypeSafe)`. A result of `nil` means
+  the client is not running on this node.
+
+  ## Unnamed clients
+
+  A script can omit `:name` and keep the PID from `{:ok, pid}`. Pass that PID
+  to each call, for example `TypeSafe.list_models(pid)`. An unnamed client
+  cannot be reached through `MyApp.TypeSafe`.
 
   ## Options
 

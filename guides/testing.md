@@ -13,27 +13,27 @@ session with the library loaded, skip this line.
 Mix.install([{:typesafe_ai, "~> 0.2.0"}])
 ```
 
-Paste these lines to build a yes/no question and read a simulated answer.
-The sample JSON stands in for the service. The decoder checks that the
-answer matches the question you asked.
+A Noul answer gives the probability of yes. Suppose the question was
+“Is the customer asking for a refund?” and the model returned `0.99`.
+Try the decision your code would make with that answer.
 
 ```elixir
-questions = %{"refund" => TypeSafe.noul("Is a refund requested?")}
-{:ok, schema} = TypeSafe.Question.to_wire(questions)
+answer = %TypeSafe.Answer.Noul{noul: 0.99}
 
-body = JSON.encode!(%{
-  model: "example",
-  answers: %{refund: %{type: "noul", noul: 0.99}},
-  usage: %{input_tokens: 20, output_tokens: 2}
-})
-
-{:ok, response} = TypeSafe.Response.decode(body, schema)
-response.answers["refund"].noul
+if answer.noul >= 0.9 do
+  :review_refund_request
+else
+  :general_support
+end
 ```
 
-You should see `0.99`. Change `0.99` to `0.2` and run the block again.
-You control the value, so you can test both sides of a decision threshold.
-For live requests, `TypeSafe.system_one/2` handles encoding and decoding.
+You should see `:review_refund_request`. Change `0.99` to `0.2` and run the
+block again to see `:general_support`. The threshold is illustrative.
+Use labeled tickets to pick one for your application.
+
+To try a [live question](questions.md), first [start the named client](getting-started.md#standalone-setup).
+Installing the library alone leaves the client stopped. To stay offline,
+continue below.
 
 You can also check invalid input locally. For example, using the atom
 `:refund` as a question ID instead of the string `"refund"` fails
@@ -52,10 +52,20 @@ Complete steps 1–3 of [Getting started](getting-started.md) first.
 The example sets `:typesafe` to `:disabled` in the test environment, so
 the supervisor skips the client and startup never reads an API key.
 
-The inbox normally calls `TypeSafe.system_one/2`. Pass a function as the
-second argument to `classify/2` to control the result in a test. The
-function receives the client name and the request options. It can inspect
-them before returning a response or an error.
+To simulate a successful request or an error, let the test supply the
+function that sends the request. In `lib/my_app/inbox.ex`, change the
+following two lines.
+
+1. Replace `def classify(message) do` with
+   `def classify(message, evaluate \\ &TypeSafe.system_one/2) do`.
+2. Replace `case TypeSafe.system_one(MyApp.TypeSafe,` with
+   `case evaluate.(MyApp.TypeSafe,`.
+
+Leave the request options and both response branches unchanged.
+The dot in `evaluate.(...)` calls the function you passed in.
+Calling `classify/1` still uses the real client. Tests call `classify/2`
+with a function that checks the client name and options and returns
+a controlled result.
 
 Create `test/inbox_test.exs` in the example application.
 
@@ -104,3 +114,34 @@ These tests check how your code builds a request and handles its result.
 To measure how accurately the model routes tickets, use a
 [labeled evaluation](examples.md#measure-the-same-workflow). Live evaluations
 use your account and may incur charges.
+
+## Advanced integration with JSON
+
+Skip this step for normal requests. `TypeSafe.system_one/2` handles encoding
+and decoding for you. If you have a recorded JSON body, you can also
+check it against your questions without a client. In the IEx session
+from the [first example](#try-a-question-in-iex), try this sample body.
+
+```elixir
+questions = %{"refund" => TypeSafe.noul("Is a refund requested?")}
+{:ok, schema} = TypeSafe.Question.to_wire(questions)
+
+body = JSON.encode!(%{
+  model: "example",
+  answers: %{refund: %{type: "noul", noul: 0.99}},
+  usage: %{input_tokens: 20, output_tokens: 2}
+})
+
+{:ok, response} = TypeSafe.Response.decode(body, schema)
+response.answers["refund"].noul
+```
+
+The result is `0.99`. The decoder checks that each answer matches its
+question ID and type.
+
+## Ready for a live request?
+
+The next guide builds three questions locally. To submit them, use
+[standalone IEx](getting-started.md#standalone-setup) or
+[start your Mix application](getting-started.md#4-run-it). Both paths
+register `MyApp.TypeSafe`. Evaluations may incur charges.

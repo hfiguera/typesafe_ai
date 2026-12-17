@@ -6,7 +6,8 @@ evaluation use the same events. Only successful evaluations report tokens.
 
 ## Attach a handler
 
-Add this module to your application. It uses Elixir’s Logger, so you can
+Start with the [supervised application](getting-started.md) and add this
+module in `lib/my_app/type_safe_telemetry.ex`. It uses Elixir’s Logger, so you can
 start observing requests without setting up a metrics service.
 
 ```elixir

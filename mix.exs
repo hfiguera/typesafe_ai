@@ -52,10 +52,9 @@ defmodule TypeSafe.MixProject do
   defp docs do
     [
       main: "readme",
-      source_ref: "v#{@version}",
       filter_modules: ~r/^Elixir\.TypeSafe(?:\.|$)/,
       # Markdown exports retain relative source links instead of rewriting them.
-      assets: %{"guides" => "guides"},
+      assets: %{"guides" => "guides", "guides/assets" => "assets"},
       extras: [
         {"README.md", title: "Overview and quick start"},
         "guides/getting-started.md",
@@ -96,8 +95,30 @@ defmodule TypeSafe.MixProject do
         "Errors and retries": [TypeSafe.Error, TypeSafe.Retry],
         "Hot upgrades": [TypeSafe.Upgrade]
       ]
+    ] ++ docs_links(@version)
+  end
+
+  # The 0.2.0 archive predates the new guides. ExDoc's default footer links
+  # to individual files in that archive, even for docs-only updates.
+  defp docs_links("0.2.0") do
+    [
+      source_ref: "main",
+      footer: false,
+      before_closing_footer_tag: %{
+        html: """
+        <p class="line">
+          <a href="https://hex.pm/packages/typesafe_ai/0.2.0">Hex Package</a>
+          <a href="https://preview.hex.pm/preview/typesafe_ai/0.2.0">Hex Preview</a>
+          <button class="a-main footer-button display-quick-switch">Go to package docs</button>
+          <a href="llms.txt">View llms.txt</a>
+          <a href="typesafe_ai.epub">Download ePub</a>
+        </p>
+        """
+      }
     ]
   end
+
+  defp docs_links(version), do: [source_ref: "v#{version}"]
 
   defp elixirc_paths(:test), do: ["lib", "dev", "test/support"]
   defp elixirc_paths(:dev), do: ["lib", "dev"]

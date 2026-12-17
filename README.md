@@ -17,7 +17,7 @@ struct under the question ID you chose.
 ## Try it in IEx
 
 You need Elixir 1.18+, Erlang/OTP 27+ and a
-[TypeSafe API key](https://console.typesafe.ai/settings/keys).
+[TypeSafe API key](https://console.typesafe.ai/keys).
 If you haven't set `TYPESAFE_API_KEY`, run this command in Bash or Zsh.
 Paste the key when prompted and press Enter. The input stays hidden.
 
@@ -25,15 +25,27 @@ Paste the key when prompted and press Enter. The input stays hidden.
 printf 'TypeSafe API key ' && read -rs TYPESAFE_API_KEY && export TYPESAFE_API_KEY
 ```
 
-Start a fresh `iex` session outside a Mix project. Paste the following code
-into IEx. It sends **one potentially billable request**.
+Start `iex` in the same shell, outside a Mix project. Run this setup once
+per session. It registers a client named `MyApp.TypeSafe`.
 
 ```elixir
 Mix.install([{:typesafe_ai, "~> 0.2.0"}])
 
 {:ok, _pid} =
   TypeSafe.Client.start_link(name: MyApp.TypeSafe, api_key: System.fetch_env!("TYPESAFE_API_KEY"))
+```
 
+If you see `{:error, {:already_started, pid}}` in a match error, the client
+is already running. Reuse it by running just the request below.
+
+## Ask about a ticket
+
+The `state` is the ticket both questions will read. Each key in `questions`
+is a string ID you choose to look up the answer. Here `"team"` asks for
+one label and `"refund"` uses Noul, a yes/no question that returns the
+probability of yes. This example sends **one potentially billable request**.
+
+```elixir
 result = TypeSafe.system_one(MyApp.TypeSafe,
   state: "I was charged twice. Please refund the extra payment.",
   questions: %{
@@ -70,8 +82,8 @@ for other failures.
 Add `{:typesafe_ai, "~> 0.2.0"}` to the dependencies in `mix.exs` and run
 `mix deps.get`. Follow the [getting started guide](guides/getting-started.md)
 to start one supervised client with your application and keep tests offline.
-In the project, use `iex -S mix` and start at `result =` in the example above.
-Your application has already installed the dependency and started the client.
+In the project, use `iex -S mix` and go straight to
+[the request](#ask-about-a-ticket). Your application starts the client for you.
 
 ## Choose a question
 

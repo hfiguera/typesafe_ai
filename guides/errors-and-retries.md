@@ -6,8 +6,13 @@ the service received it and asked you to slow down. Adding connections can
 make a rate limit worse.
 
 Match on `error.kind` and, for HTTP errors, `error.status`. The wording of
-`error.message` may change. This example uses the
-[supervised client](getting-started.md).
+`error.message` may change.
+
+## Try the example
+
+Use the client named `MyApp.TypeSafe` from [standalone IEx](getting-started.md#standalone-setup)
+or [your Mix application](getting-started.md#4-run-it).
+This call sends a ticket to the service and may incur a charge.
 
 ```elixir
 result = TypeSafe.system_one(MyApp.TypeSafe,
