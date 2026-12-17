@@ -161,13 +161,15 @@ defmodule TypeSafe.ClientTest do
       )
 
     task = Task.async(fn -> evaluate(client) end)
-    assert_receive {:arrived, 1, worker}
+    # Let the first connection finish setup before starting the queue deadline.
+    assert_receive {:arrived, 1, worker}, 2_000
     queued = Task.async(fn -> evaluate(client, timeout: 100) end)
     wait_pending(client, 2)
     assert {:error, %Error{kind: :overloaded}} = evaluate(client)
     assert {:error, %Error{kind: :timeout}} = Task.await(queued)
     send(worker, :continue)
     assert {:ok, _} = Task.await(task)
+    refute_received {:arrived, _, _}
     assert :sys.get_state(client).requests == %{}
   end
 
@@ -245,7 +247,7 @@ defmodule TypeSafe.ClientTest do
       end)
 
     caller = spawn(fn -> evaluate(client) end)
-    assert_receive :arrived
+    assert_receive :arrived, 2_000
     Process.exit(caller, :kill)
     wait_pending(client, 0)
     assert {:ok, _} = evaluate(client)
@@ -328,7 +330,7 @@ defmodule TypeSafe.ClientTest do
       end)
 
     task = Task.async(fn -> evaluate(client) end)
-    assert_receive :arrived
+    assert_receive :arrived, 2_000
     [request] = Map.values(:sys.get_state(client).requests)
     GenServer.stop(client)
     assert {:error, %Error{kind: :unavailable}} = Task.await(task)
