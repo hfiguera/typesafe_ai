@@ -99,10 +99,10 @@ interface for the chosen runtime baseline.
 
 ## Development and validation environments
 
-Primary development takes place on the macOS laptop with:
-
-- Elixir `1.20.4-otp-29`.
-- Erlang/OTP `29.0.6`.
+The repository's [`.tool-versions`](.tool-versions) pins the development
+versions of Elixir and Erlang/OTP. CI reads the same file for Linux and
+macOS development builds, quality checks, the support example and the
+benchmark smoke test.
 
 A Linux machine is available through `ssh linux` for platform-specific validation
 when needed; mise may be used there to install a compatible toolchain. The minimum

@@ -29,6 +29,13 @@ defmodule TypeSafe.H2Server do
         send_frame(state.socket, 0, 1, stream, body)
         loop(state)
 
+      {:indexed_response, stream, body} ->
+        fields = [{":status", "200"}, {"x-fixture", "upgrade"}]
+        {headers, _table} = HPAX.encode(:store, fields, HPAX.new(4_096))
+        send_frame(state.socket, 1, 4, stream, headers)
+        if body, do: send_frame(state.socket, 0, 1, stream, body)
+        loop(state)
+
       {:window_update, stream, bytes} ->
         send_frame(state.socket, 8, 0, 0, <<bytes::32>>)
         send_frame(state.socket, 8, 0, stream, <<bytes::32>>)
@@ -66,14 +73,21 @@ defmodule TypeSafe.H2Server do
     state
   end
 
-  defp frame(state, 1, _flags, stream, payload) do
+  defp frame(state, 4, 1, 0, "") do
+    send(state.owner, {:h2_settings_ack, self()})
+    state
+  end
+
+  defp frame(state, 1, flags, stream, payload) do
     {:ok, headers, decoder} = HPAX.decode(payload, state.decoder)
 
-    %{
+    state = %{
       state
       | decoder: decoder,
         streams: Map.put(state.streams, stream, %{headers: headers, chunks: []})
     }
+
+    complete(state, flags, stream)
   end
 
   defp frame(state, 0, flags, stream, payload) do
@@ -88,6 +102,17 @@ defmodule TypeSafe.H2Server do
       send_frame(state.socket, 8, 0, stream, <<byte_size(payload)::32>>)
     end
 
+    complete(state, flags, stream)
+  end
+
+  defp frame(state, 3, _flags, stream, _payload) do
+    send(state.owner, {:h2_cancel, stream})
+    %{state | streams: Map.delete(state.streams, stream)}
+  end
+
+  defp frame(state, _type, _flags, _stream, _payload), do: state
+
+  defp complete(state, flags, stream) do
     if band(flags, 1) == 1 do
       request = state.streams[stream]
       body = request.chunks |> Enum.reverse() |> IO.iodata_to_binary()
@@ -97,13 +122,6 @@ defmodule TypeSafe.H2Server do
       state
     end
   end
-
-  defp frame(state, 3, _flags, stream, _payload) do
-    send(state.owner, {:h2_cancel, stream})
-    %{state | streams: Map.delete(state.streams, stream)}
-  end
-
-  defp frame(state, _type, _flags, _stream, _payload), do: state
 
   defp send_frame(socket, type, flags, stream, body) do
     :ssl.send(socket, [<<IO.iodata_length(body)::24, type, flags, 0::1, stream::31>>, body])

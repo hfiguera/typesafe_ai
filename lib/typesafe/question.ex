@@ -2,17 +2,18 @@ defmodule TypeSafe.Question do
   @moduledoc """
   A question about the request's shared state.
 
-  Use `TypeSafe.choice/2`, `TypeSafe.score/2`, or `TypeSafe.noul/2` to construct
+  Use `TypeSafe.choice/2`, `TypeSafe.score/2`, `TypeSafe.noul/2`, or `TypeSafe.box/1` to construct
   questions. Instructions and descriptions accept strings, maps, or lists.
   Choice descriptions may also be nil when the label needs no explanation.
   Question IDs are string keys and are not used by the model for inference.
 
   Helpers only construct data; validation happens in `TypeSafe.system_one/2`.
-  The `:type` field is `:choice`, `:score`, or `:noul`. `:instructions` describes
+  The `:type` field is `:choice`, `:score`, `:noul`, or `:box`. `:instructions` describes
   the evaluation and must not be `nil`. `:criteria` depends on the type:
 
   * Choice: a map with 1–255 non-empty string labels.
   * Score: a list with 2–10 entries in ascending level order.
+  * Box: no criteria. An image must be referenced in the request.
   * Noul: `nil`, or a map containing exactly `"true"` and `"false"`.
 
   Use descriptive strings or structured JSON data for criteria. The local
@@ -24,7 +25,11 @@ defmodule TypeSafe.Question do
   @typedoc "An instruction or criterion value; `nil` is allowed only as a criterion."
   @type entry :: String.t() | map() | list() | nil
   @typedoc "Question data constructed by the public helpers."
-  @type t :: %__MODULE__{type: :choice | :score | :noul, instructions: entry(), criteria: term()}
+  @type t :: %__MODULE__{
+          type: :choice | :score | :noul | :box,
+          instructions: entry(),
+          criteria: term()
+        }
   @enforce_keys [:type, :instructions]
   defstruct [:type, :instructions, :criteria]
 
@@ -68,6 +73,7 @@ defmodule TypeSafe.Question do
   defp criteria?(:score, criteria) when is_list(criteria),
     do: length(criteria) in 2..10 and Enum.all?(criteria, &entry?/1)
 
+  defp criteria?(:box, nil), do: true
   defp criteria?(:noul, nil), do: true
 
   defp criteria?(:noul, criteria) when is_map(criteria) do
@@ -78,8 +84,8 @@ defmodule TypeSafe.Question do
   defp criteria?(_type, _criteria), do: false
   defp entry?(entry), do: is_nil(entry) or is_binary(entry) or is_map(entry) or is_list(entry)
 
-  defp wire(%__MODULE__{type: :noul, criteria: nil} = q),
-    do: %{type: "noul", instructions: q.instructions}
+  defp wire(%__MODULE__{criteria: nil} = q),
+    do: %{type: Atom.to_string(q.type), instructions: q.instructions}
 
   defp wire(q),
     do: %{type: Atom.to_string(q.type), instructions: q.instructions, criteria: q.criteria}

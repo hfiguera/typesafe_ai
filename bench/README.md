@@ -7,10 +7,14 @@ localhost, using the repository's test CA with TLS verification. The explicit
 `curves.exs --live` and `capture.exs --live` commands described below are the only
 exceptions.
 
-Use Elixir 1.20.4 / OTP 29.0.6 for reproducing the recorded runs. From this directory:
+Use the repository's [tool versions](../.tool-versions) and [benchmark lockfile](mix.lock)
+for new runs. The recorded comparisons used Elixir 1.20.4 / OTP 29.0.6 and older
+dependencies. Use the corresponding revision to reproduce a historical result.
+From this directory, run
 
 ```sh
 mix deps.get --check-locked
+mix hex.audit
 mix compile --warnings-as-errors
 # Terminal 1: fixture in a separate BEAM. Leave running for all comparisons.
 ERL_FLAGS='+S 4:4' mix run server.exs
@@ -121,7 +125,7 @@ typed responses. See [Finch](https://finch.hexdocs.pm/Finch.html) and
 
 ### Req and ReqLLM adapters
 
-The lockfile pins Req 0.7.4 and ReqLLM 1.24.0 (which adds TypeSafe evaluation).
+The lockfile pins Finch 0.25.0, Req 0.7.4 and ReqLLM 1.32.0.
 All three Finch-backed adapters start a dedicated, identically configured Finch
 instance per scenario. They use the same verified TLS CA, forced HTTP protocol,
 connection count, URL, dummy key, state, model, and Noul questions. Redirects and
@@ -133,12 +137,13 @@ Neither application defaults nor a default HTTP/1 pool decide the comparison.
   `TypeSafe.Response.decode/2`. This measures Req's request pipeline with the
   existing SDK serialization and validation. It is **not** a benchmark of Req's
   default `json:` / Jason convenience path.
-- `req_llm` calls the actual public `ReqLLM.evaluate/4` with a model string and
-  `req_http_options: [finch: ...]`. It includes ReqLLM's model resolution, input
-  checks, Jason serialization, telemetry steps, and native response normalization.
-  A finite `total_timeout` is enabled, including the supervised-task overhead that
-  entails in 1.24.0. `max_retries: 0` disables automatic replay. Question maps are
-  constructed before timing, just as TypeSafe question structs are for other rows.
+- `req_llm` calls the public `ReqLLM.evaluate/4` with an inline TypeSafe model
+  and `req_http_options: [finch: ...]`. ReqLLM requires explicit evaluation
+  metadata for IDs outside its catalog, including the synthetic `jev-benchmark`.
+  The adapter builds the model specification and question maps before timing.
+  The timed call includes ReqLLM's model resolution, input checks, serialization,
+  telemetry steps, and native response normalization. A finite `total_timeout`
+  bounds the call and `max_retries: 0` disables automatic replay.
   There is no extra TypeSafe decoding layered on top of ReqLLM.
 
 ReqLLM returns boolean probability maps and a generic `ReqLLM.Response`; the other
@@ -170,8 +175,8 @@ harness fingerprint covering sorted `lib/**/*.ex`, `config/*.exs`, `mix.exs`, an
 for `mix.lock` alone. Historical outputs predate the harness fingerprint.
 
 Sources: [Req](https://req.hexdocs.pm/Req.html),
-[ReqLLM evaluation](https://github.com/agentjido/req_llm/blob/v1.24.0/lib/req_llm/evaluation.ex), and
-[TypeSafe provider source](https://github.com/agentjido/req_llm/blob/v1.24.0/lib/req_llm/providers/typesafe.ex).
+[ReqLLM evaluation](https://github.com/agentjido/req_llm/blob/v1.32.0/lib/req_llm/evaluation.ex), and
+[TypeSafe provider source](https://github.com/agentjido/req_llm/blob/v1.32.0/lib/req_llm/providers/typesafe.ex).
 
 For the Linux serial TCP experiment, use `--protocols http1,http2 --connections 1
 --concurrency 1 --payloads 256:1 --requests 100 --warmup 10 --repetitions 3`. The

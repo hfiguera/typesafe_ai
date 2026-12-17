@@ -14,7 +14,7 @@ defmodule TypeSafe.TestServer do
     {:ok, listener} = transport.listen(0, options)
     {:ok, {_address, port}} = sockname(transport, listener)
     counter = :atomics.new(1, [])
-    handler = Keyword.fetch!(opts, :handler)
+    handler = {Keyword.fetch!(opts, :handler), Keyword.get(opts, :before_body)}
     acceptor = spawn_link(fn -> accept(transport, listener, handler, counter) end)
     {:ok, %{listener: listener, transport: transport, acceptor: acceptor, port: port}}
   end
@@ -62,11 +62,11 @@ defmodule TypeSafe.TestServer do
     with {:ok, socket} <- :ssl.transport_accept(listener), do: :ssl.handshake(socket, 5_000)
   end
 
-  defp serve(transport, socket, {:raw, handler}, _counter, _buffer),
+  defp serve(transport, socket, {{:raw, handler}, _}, _counter, _buffer),
     do: handler.(transport, socket)
 
-  defp serve(transport, socket, handler, counter, buffer) do
-    case request(transport, socket, buffer) do
+  defp serve(transport, socket, {handler, before_body} = handlers, counter, buffer) do
+    case request(transport, socket, buffer, before_body) do
       {:ok, request, remaining} ->
         index = :atomics.add_get(counter, 1, 1)
 
@@ -74,14 +74,17 @@ defmodule TypeSafe.TestServer do
           handler.(Map.merge(request, %{socket: socket, transport: transport, index: index}))
 
         respond(transport, socket, action)
-        serve(transport, socket, handler, counter, remaining)
+        serve(transport, socket, handlers, counter, remaining)
+
+      {:answered, remaining} ->
+        serve(transport, socket, handlers, counter, remaining)
 
       {:error, _reason} ->
         transport.close(socket)
     end
   end
 
-  defp request(transport, socket, buffer) do
+  defp request(transport, socket, buffer, before_body) do
     case :binary.split(buffer, "\r\n\r\n") do
       [head, rest] ->
         [line | header_lines] = String.split(head, "\r\n")
@@ -93,14 +96,19 @@ defmodule TypeSafe.TestServer do
           end)
 
         size = String.to_integer(Map.get(headers, "content-length", "0"))
+        result = if before_body, do: before_body.(socket, size)
 
-        with {:ok, body, remaining} <- body(transport, socket, rest, size) do
-          {:ok, %{line: line, headers: headers, body: body}, remaining}
+        # A final response can race with the last bytes of the body. Drain
+        # those bytes without sending a second response for the same request.
+        case body(transport, socket, rest, size) do
+          {:ok, _, remaining} when result == :answered -> {:answered, remaining}
+          {:ok, body, remaining} -> {:ok, %{line: line, headers: headers, body: body}, remaining}
+          {:error, _} = error -> error
         end
 
       [_partial] ->
         with {:ok, chunk} <- transport.recv(socket, 0, 5_000),
-             do: request(transport, socket, buffer <> chunk)
+             do: request(transport, socket, buffer <> chunk, before_body)
     end
   end
 
@@ -130,6 +138,50 @@ defmodule TypeSafe.TestServer do
 
   defp respond(transport, socket, {:raw, data}), do: transport.send(socket, data)
   defp respond(transport, socket, :close), do: transport.close(socket)
+
+  # Hold the self-sent upload continuation until real TCP data arrives.
+  # Exercise the same ordering on every scheduler without timing sleeps.
+  def prioritize_response(client) do
+    # Use an explicit ID. OTP can interpret a two-tuple of callback state
+    # as a named handler and silently remove it on the first debug event.
+    :ok = :sys.install(client, {:prioritize_response, &prioritize_response/3, self()})
+  end
+
+  defp prioritize_response(
+         owner,
+         {:noreply, %{conn: %Mint.HTTP1{} = conn, requests: requests}},
+         _name
+       ) do
+    for {id, %{upload_scheduled: true, status: nil}} <- requests do
+      reorder_upload(id, Mint.HTTP.get_socket(conn), owner)
+    end
+
+    owner
+  end
+
+  defp prioritize_response(owner, _event, _name), do: owner
+
+  defp reorder_upload(id, socket, owner) do
+    receive do
+      {:upload, ^id} = upload ->
+        receive_response(socket, upload, owner)
+    after
+      2_000 -> send(owner, :response_priority_failed)
+    end
+  end
+
+  defp receive_response(socket, upload, owner) do
+    receive do
+      {:tcp, ^socket, _data} = response ->
+        send(self(), response)
+        send(self(), upload)
+        send(owner, {:response_prioritized, self(), socket})
+    after
+      2_000 ->
+        send(self(), upload)
+        send(owner, :response_priority_failed)
+    end
+  end
 
   def success(value \\ 0.9) do
     JSON.encode!(%{

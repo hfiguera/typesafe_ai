@@ -158,10 +158,29 @@ defmodule TypeSafe.Bench.Transport do
   end
 
   defp http_call("req_llm", s) do
+    # ReqLLM requires an explicit evaluation contract for non-catalog IDs
+    # such as the synthetic jev-benchmark model.
+    id = model(s)
+
+    spec = %{
+      provider: :typesafe,
+      id: id,
+      capabilities: %{evaluate: true},
+      execution: %{
+        evaluate: %{
+          supported: true,
+          family: "typesafe_systemone",
+          wire_protocol: "typesafe_systemone",
+          path: "/v1/systemone",
+          provider_model_id: id
+        }
+      }
+    }
+
     fn opts ->
       timeout = opts[:timeout] || 30_000
 
-      ReqLLM.evaluate("typesafe:" <> model(s), opts[:state], opts[:questions],
+      ReqLLM.evaluate(spec, opts[:state], opts[:questions],
         api_key: api_key(s),
         base_url: url(s),
         receive_timeout: timeout,

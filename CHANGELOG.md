@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- Discover model names with `TypeSafe.list_models/1` and `TypeSafe.Model`.
+- Enable long context per call and attach PNG/JPEG images as multipart or
+  base64 JSON on Jev 1.13, 1.14 and 1.16.
+- Locate image targets with `TypeSafe.box/1` and `TypeSafe.Answer.Box` on
+  Jev 1.14 and 1.16. Reject Box on an effective `jev-1.13.0` pin.
+- Enforce the 32 MiB request limit on the default and US API hosts and on
+  image uploads to any host. Custom hosts retain their own text request limits.
+- Preserve the `jev-latest` default, free-form model names, text question
+  validation and the existing connection, retry and telemetry settings.
+- Keep single clients, pools, queued requests and scheduled retries across
+  a hot upgrade from 0.1.1, including staged upgrades that load TypeSafe
+  first. Handle Mint and HPAX upgrades during concurrent requests, reconnect
+  affected sockets and report interrupted evaluations without replaying them.
+- Add `TypeSafe.Upgrade.atomic_load/2` for atomic upgrades from 0.1.1 under
+  traffic. It lets each worker finish its current callback before swapping
+  the client and transport dependencies together.
+- Preserve 0.1.1 routing for calls already resolving a client name during an
+  upgrade. Honor early HTTP/1 responses and reconnect before the next request
+  when the server ends an upload early.
+
 ## 0.1.1 — 2026-09-17
 
 The existing evaluation API and default single-connection configuration are

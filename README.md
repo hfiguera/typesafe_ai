@@ -6,7 +6,10 @@
 
 TypeSafe is an Elixir client for the [TypeSafe AI](https://docs.typesafe.ai)
 System One API, designed for latency-sensitive applications. Evaluate shared
-state with Choice, Score, and Noul questions, and receive validated, typed answers.
+state with Choice, Score, Noul and Box questions, and receive validated, typed answers.
+
+The development version adds [Jev model discovery, images, Box and long context](guides/models-and-images.md).
+These features are not included in the 0.1.1 Hex package.
 
 Reusable, supervised HTTP/1 and HTTP/2 connections, bounded concurrency and queues,
 request deadlines, configurable retries, and telemetry give you explicit control
@@ -61,6 +64,11 @@ not read environment variables or Keychain. Separate clients can use different
 keys; use `Supervisor.child_spec/2` with distinct `:id` values when starting
 multiple clients under one supervisor. Connections are established lazily.
 
+For a [hot upgrade from 0.1.1](guides/configuration.md#hot-upgrades-from-0-1-1)
+under traffic, load the new `TypeSafe.Upgrade` helper first. Its
+`atomic_load/2` function waits for running callbacks before replacing the
+client and its transport dependencies together.
+
 ## Evaluate state
 
 ```elixir
@@ -109,6 +117,20 @@ Batch independent questions about the same state in one evaluation. For differen
 states, use `Task.async_stream/3` with bounded concurrency. Calls return
 `{:ok, %TypeSafe.Response{}}` or `{:error, %TypeSafe.Error{}}`.
 
+## Model selection
+
+The default `jev-latest` alias can move. Pin `model: "jev-1.16.0"` on the client
+or on a single call for reproducibility. Check `response.model` for the returned
+version. `TypeSafe.list_models/1` lists names for your account. The service may
+list only aliases even when it accepts pins.
+
+Jev 1.13, 1.14 and 1.16 support image inputs and longer context. Add
+`long_context: true` for 262k token limits, or pass `assets` containing
+`TypeSafe.image/2` values to enable images. On 1.14 and 1.16, ask
+`TypeSafe.box/1` to locate a target in an image. These experimental features
+are opt-in per request. See [models and images](guides/models-and-images.md)
+for upload examples, limits, confidence and version requirements.
+
 ## Configuration
 
 | Client option | Default | Meaning |
@@ -127,7 +149,8 @@ states, use `Task.async_stream/3` with bounded concurrency. Calls return
 | `transport_opts` | `[]` | `cacerts`, `cacertfile`, or TLS `versions` |
 | `retry` | See below | Retry policy struct or keyword list |
 
-Per-request options are `state`, `questions`, `model`, `timeout`, and `retry`.
+Per-request options are `state`, `questions`, `model`, `timeout`, `retry`,
+`long_context`, `assets` and `asset_encoding`.
 Unknown options are rejected. Endpoint, authentication, and transport limits
 belong to the client. TLS verifies certificates and hostnames using OTP's system
 CA store by default; there is no option to disable verification. Plain HTTP is
@@ -209,7 +232,7 @@ Events use the prefix `[:typesafe, :request]`:
 | --- | --- | --- |
 | `:start` | `system_time` in native units | `request_id` reference |
 | `:retry` | `delay` in ms, `attempt` | `request_id`, HTTP `status` or nil |
-| `:stop` | `duration` in ms, `attempts`; token counts on success | `request_id`, `outcome` |
+| `:stop` | `duration` in ms, `attempts`; token counts on evaluation success | `request_id`, `outcome` |
 
 Accepted logical requests normally have one start and stop, including handled
 caller cancellation (`:cancelled`) and orderly client shutdown (`:unavailable`).
@@ -242,8 +265,9 @@ git clone https://github.com/hfiguera/typesafe_ai.git
 cd typesafe_ai
 ```
 
-The pinned development runtime is in `.tool-versions`. `mise install` can install
-it. Run commands sharing a build directory sequentially:
+Local development and CI use the same pinned runtime in `.tool-versions`.
+Install it with `asdf install` or `mise install` in the repository root.
+Run commands sharing a build directory sequentially:
 
 ```sh
 mix deps.get
@@ -258,8 +282,19 @@ are offline, using local TCP/TLS and HTTP/2 fixtures. CI tests the minimum
 runtime on Linux and the development runtime on
 Linux and macOS. Quality checks run on the development runtime.
 
-An opt-in smoke script makes **one real, billable evaluation** with all three
-question types and no retries:
+Run `scripts/test_hot_upgrade.sh` from a checkout with the `v0.1.1` tag to
+test [hot upgrades](guides/configuration.md#hot-upgrades-from-0-1-1). The
+script builds that release and the current source using their respective
+production lockfiles in temporary directories. It may download Hex packages.
+Each scenario uses a separate VM and local fixtures. Tests cover single
+clients and pools during atomic and staged upgrades, including calls that
+span a client name lookup, early HTTP/1 responses on both versions of Mint,
+and dependency changes during HTTP/2 sends and header decoding. The atomic
+tests also verify that queued and newly arriving requests survive the swap.
+Hex may flag advisories in the historical build.
+
+An opt-in smoke script makes **one real, billable evaluation** with the three
+text question types and no retries:
 
 ```sh
 # macOS Keychain generic password: service typesafe_ai, account api_key
@@ -273,10 +308,16 @@ The Keychain command's complete stdout is captured in memory and only its final
 newline is removed, so long keys are not truncated. The script prints counts,
 never the key. Do not run the retrieval command on its own in a recorded terminal.
 
+To check the three public pins, `mix run scripts/jev_smoke.exs --live` uses
+`TYPESAFE_API_KEY` for **nine billable evaluations** with retries disabled.
+It prints model IDs, usage and typed answers for synthetic inputs. See the
+[Jev verification notes](https://github.com/hfiguera/typesafe_ai/blob/main/JEV_SUPPORT.md)
+for expected results and migration checks.
+
 The source checkout contains
 [design decisions](https://github.com/hfiguera/typesafe_ai/blob/main/DESIGN.md) and the
-[upstream API reference](https://docs.typesafe.ai/api), also downloaded in
-`docs/api.md`; see
+[current upstream API reference](https://docs.typesafe.ai/api/system-one).
+The checked-in `docs/api.md` is a historical snapshot. See
 [reference provenance](https://github.com/hfiguera/typesafe_ai/blob/main/docs/README.md).
 
 Report bugs and request features through

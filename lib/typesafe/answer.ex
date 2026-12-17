@@ -76,3 +76,20 @@ defmodule TypeSafe.Answer.Noul do
   @enforce_keys [:noul]
   defstruct [:noul]
 end
+
+defmodule TypeSafe.Answer.Box do
+  @moduledoc """
+  One rectangle returned for a `TypeSafe.box/1` question.
+
+  `:box` contains normalized edges measured from the top-left. Multiply
+  `:left` and `:right` by image width, and `:top` and `:bottom` by height.
+  `:confidence` ranges from 0 to 1 or is `nil` when unavailable.
+  Ask a separate Noul about presence before using a box to locate a target.
+  """
+  @type t :: %__MODULE__{
+          box: %{top: number(), bottom: number(), left: number(), right: number()},
+          confidence: number() | nil
+        }
+  @enforce_keys [:box, :confidence]
+  defstruct [:box, :confidence]
+end
