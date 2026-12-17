@@ -1,38 +1,13 @@
 # Telemetry
 
-The client emits events through `:telemetry`. No metrics backend is required;
-attach handlers from your application to integrate with your logging or metrics
-system. Events contain no request state, questions, bodies, headers, or keys.
-
-## Event reference
-
-| Event | Measurements | Metadata |
-| --- | --- | --- |
-| `[:typesafe, :request, :start]` | `system_time` in native time units | `request_id` |
-| `[:typesafe, :request, :retry]` | `delay` in milliseconds; `attempt` just completed | `request_id`; `status` (HTTP integer or `nil`) |
-| `[:typesafe, :request, :stop]` | `duration` in milliseconds; `attempts`; `input_tokens` and `output_tokens` on evaluation success | `request_id`; `outcome` |
-
-`:request_id` is an Erlang reference identifying a logical request, shared across
-its attempts. It is not a service request ID or a serializable identifier.
-`:outcome` is `:ok`, an error kind from `TypeSafe.Error`, or `:cancelled` when the
-caller exits. Attempts may be zero when work ends before any HTTP submission.
-
-Accepted requests normally emit one start and one stop, including handled caller
-cancellation and orderly client shutdown. Abrupt process termination may prevent
-a stop event. Invalid input and queue overflow produce no request lifecycle
-events. A retry event is emitted only when another attempt is scheduled.
-
-Duration includes queueing, connection setup, uploads, response collection,
-response decoding/validation, and retry waits after input encoding. **It is already in milliseconds**, unlike the
-start event's native-unit timestamp. Do not apply native-unit conversion to it.
-Discovery through `TypeSafe.list_models/1` emits the same lifecycle events
-without token counts. Model names, image bytes and references are omitted.
-Token counts describe the successful attempt only, not total billable usage
-across retries or failed requests.
+To see how long a request took, whether it succeeded and how many attempts
+it made, listen for `[:typesafe, :request, :stop]`. Model discovery and
+evaluation use the same events. Only successful evaluations report tokens.
 
 ## Attach a handler
 
-Define a module in your application:
+Add this module to your application. It uses Elixir’s Logger, so you can
+start observing requests without setting up a metrics service.
 
 ```elixir
 defmodule MyApp.TypeSafeTelemetry do
@@ -48,7 +23,7 @@ defmodule MyApp.TypeSafeTelemetry do
   end
 
   def handle_event([:typesafe, :request, :stop], measurements, metadata, _config) do
-    Logger.info("TypeSafe evaluation finished",
+    Logger.info("TypeSafe request finished",
       typesafe_outcome: metadata.outcome,
       duration_ms: measurements.duration,
       attempts: measurements.attempts,
@@ -60,17 +35,53 @@ end
 ```
 
 Call `MyApp.TypeSafeTelemetry.attach/0` once during application startup, before
-starting the client. Handler IDs must be unique; attaching the same ID twice
+starting the client. Handler IDs must be unique. Attaching the same ID twice
 returns `{:error, :already_exists}`. Use
 `:telemetry.detach("my-app-typesafe-stop")` to remove this handler, for example
 when experimenting in IEx. Configure your Logger formatter to display the
 metadata fields you want to see.
 
 Start/retry events and transport-related stops run in the connection worker.
-Stops after response decoding run in the caller. Correlate by `request_id`, not
-by process identity. A caller killed during decoding may not emit a stop event.
+Stops after response decoding run in the caller. Use `request_id` to match
+events from different processes. A caller killed during decoding may never
+emit a stop event.
 
-Handlers execute synchronously in the emitting process. Keep them fast and
-nonblocking; do not perform network calls or invoke the same TypeSafe client
-inside a handler. Telemetry detaches a handler that fails. For metrics, aggregate
-by low-cardinality outcome values rather than the unique request reference.
+Handlers run synchronously. Keep them fast and avoid network calls or calls
+back into the same client. Telemetry detaches a handler that fails.
+Group metrics by outcome to keep the number of metric names manageable.
+
+## Event reference
+
+For example, a request that receives HTTP 429 and succeeds on the next
+attempt normally emits three events.
+
+1. `:start` identifies the accepted request.
+2. `:retry` reports `attempt: 1`, the planned delay and `status: 429`.
+3. `:stop` reports `attempts: 2`, total duration and `outcome: :ok`.
+
+The client omits request state, questions, bodies, headers and credentials.
+
+| Event | Measurements | Metadata |
+| --- | --- | --- |
+| `[:typesafe, :request, :start]` | `system_time` in native time units | `request_id` |
+| `[:typesafe, :request, :retry]` | `delay` in milliseconds, `attempt` just completed | `request_id`, `status` (HTTP integer or `nil`) |
+| `[:typesafe, :request, :stop]` | `duration` in milliseconds, `attempts`, `input_tokens` and `output_tokens` on evaluation success | `request_id`, `outcome` |
+
+`:request_id` is an Erlang reference identifying a logical request, shared across
+its attempts. It is not a service request ID or a serializable identifier.
+`:outcome` is `:ok`, an error kind from `TypeSafe.Error`, or `:cancelled` when the
+caller exits. Attempts may be zero when work ends before any HTTP submission.
+
+Accepted requests normally emit one start and one stop, including handled caller
+cancellation and orderly client shutdown. Abrupt process termination may prevent
+a stop event. Invalid input and queue overflow produce no request lifecycle
+events. A retry event is emitted only when another attempt is scheduled.
+
+**Duration is already in milliseconds.** It includes queueing, connection
+setup, upload, response collection, decoding, validation and retry waits.
+Input validation and encoding happen before the timer starts. The start
+event's `system_time` uses native time units.
+
+Token counts cover only the successful attempt. Earlier attempts and failed
+requests can also incur charges. Model names, image data and references
+are omitted.

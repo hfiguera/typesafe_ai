@@ -1,62 +1,53 @@
 defmodule TypeSafe.Client do
   @moduledoc """
-  A supervised TypeSafe AI client with bounded concurrency and queues.
+  Starts and manages the connections your application uses to call TypeSafe AI.
 
-  Reuses Mint HTTP connections with optional pooling, request deadlines,
-  configurable retries, and telemetry.
+  ## Start once and reuse
 
-  Add this module to your application's supervision tree and use
-  `TypeSafe.system_one/2` to evaluate state. Connections are opened lazily:
-  starting a client validates configuration but does not authenticate with the
-  service or require network access.
+  Add this child to your application's supervision tree. Your application
+  reads the key and passes it to the client. See the
+  [setup walkthrough](guides/getting-started.md) for a complete example.
 
   ```elixir
-  children = [
-    {TypeSafe.Client,
-     name: MyApp.TypeSafe,
-     api_key: System.fetch_env!("TYPESAFE_API_KEY")}
-  ]
+  {TypeSafe.Client,
+   name: MyApp.TypeSafe,
+   api_key: System.fetch_env!("TYPESAFE_API_KEY")}
   ```
 
-  The application retrieves the key. This library does not read environment
-  variables or Keychain automatically. Use separate clients for separate keys;
-  see the [configuration guide](guides/configuration.md) for multiple child IDs.
+  Use `MyApp.TypeSafe` as the first argument to `TypeSafe.system_one/2`
+  or `TypeSafe.list_models/1`. The first request opens a connection and
+  authenticates with the service. Starting the client only checks local
+  configuration. For scripts, `start_link/1` also returns a PID you can pass
+  to either function.
 
-  ## Connection lifecycle
+  ## Which settings should I change?
 
-  By default the client owns one connection. Set `:pool_size` above one to start
-  a supervisor with independent connection workers behind the same client name
-  or PID. Requests are distributed round robin, without sending their payloads
-  through a central dispatcher. Each worker opens its connection lazily.
+  | If you need to… | Start with |
+  | --- | --- |
+  | Use a specific model for every call | Set `:model` on the client. Override it on individual evaluations as needed. |
+  | Limit time spent waiting | Choose `:timeout` for the entire request, including retries. Use `:connect_timeout` to bound connection setup. |
+  | Limit work waiting in the client | Lower `:max_queue` and handle `:overloaded`. |
+  | Process more inputs at once | [Limit caller concurrency](guides/configuration.md#bound-concurrent-work) and measure before increasing `:pool_size`. |
+  | Use two API keys | [Start two named clients](guides/configuration.md#multiple-clients) with distinct child IDs. |
 
-  HTTP/1 runs one request at a time per connection. HTTP/2 multiplexes up to the
-  configured and server-advertised stream limits on each connection. Each worker
-  bounds outstanding network work, including backoff waits, by the current protocol capacity plus `:max_queue`. Before
-  negotiation the active capacity is conservatively one. Excess calls return
-  `:overloaded` after all workers reject admission. A full worker is skipped;
-  accepted work stays with its worker for its entire retry lifecycle. There is
-  no global FIFO queue or work stealing between workers.
+  See `start_link/1` for all options and defaults.
 
-  Response decoding and validation run in the caller, after the worker releases
-  its network slot. The deadline is checked before and after decoding. Bound
-  caller concurrency as well as network capacity to control CPU and memory use.
+  ## What happens during a request?
 
-  Queueing, connecting, uploading, receiving, and retry waits share one request
-  deadline. Socket sends have a one-second upper timeout; a blocked send or
-  process scheduling may delay delivery of the timeout result.
+  The default client reuses one connection. HTTP/1 handles one request at
+  a time. HTTP/2 can run several at once, up to the lower of the server's
+  stream limit and `:max_concurrency`. A pool gives each worker its own
+  connection and queue. See [performance and capacity](guides/performance.md).
 
-  Caller termination releases pending work. HTTP/1 cancellation closes the
-  connection; HTTP/2 cancellation resets the individual stream. Healthy
-  connections are reused, and subsequent work reconnects after a disconnect.
-  A disconnect may happen after the remote evaluation was processed; see
-  `TypeSafe.Retry` before enabling transport replay.
+  The worker buffers the response up to `:max_response_bytes`, then releases
+  the slot. The caller decodes and validates the answer, checking the deadline
+  before and after decoding. Bound the number of callers to keep memory use
+  predictable.
 
-  Tune `:pool_size` and `:max_concurrency` against your workload. More connections
-  do not raise the service quota and may increase memory use and queueing. See
-  the [performance guide](guides/performance.md) for measurement and tuning.
-
-  Response bodies are buffered up to `:max_response_bytes`. There is no public
-  streaming API. Formatted process status is redacted, but privileged BEAM inspection can access actual process memory.
+  If the caller exits, the client cancels its pending work. This closes an
+  HTTP/1 connection or resets the affected HTTP/2 stream. Later calls reconnect
+  as needed. The service may already have processed a request when a connection
+  fails. Read `TypeSafe.Retry` before enabling transport retries.
   """
   use GenServer
 
@@ -71,6 +62,13 @@ defmodule TypeSafe.Client do
 
   @doc """
   Starts a client linked to the caller, usually through a supervisor.
+
+  In IEx or a script, keep the returned PID and reuse it across calls.
+
+  ```elixir
+  {:ok, client} = TypeSafe.Client.start_link(api_key: System.fetch_env!("TYPESAFE_API_KEY"))
+  TypeSafe.list_models(client)
+  ```
 
   ## Options
 

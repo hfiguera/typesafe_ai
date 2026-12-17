@@ -1,40 +1,53 @@
 defmodule TypeSafe do
   @moduledoc """
-  An Elixir client for the TypeSafe AI System One API.
+  Ask questions about text, structured data or images using TypeSafe AI.
 
-  Designed for latency-sensitive applications. Evaluate shared state with Choice,
-  Score, Noul, and Box questions, and receive validated, typed answers.
+  Start a `TypeSafe.Client` once, then reuse it for calls to `system_one/2`.
+  The [getting started guide](guides/getting-started.md) shows how to add
+  a client named `MyApp.TypeSafe` to your application.
 
-  Start a `TypeSafe.Client` under your application's supervisor, then call
-  `system_one/2`. Supervised connections, bounded concurrency and queues, request
-  deadlines, configurable retries, and telemetry give you explicit control over
-  how your application handles load. You receive `TypeSafe.Response` and typed
-  answer structs. The client handles authentication and uses Mint directly.
-  Elixir 1.18+ and Erlang/OTP 27+ are required; encoding uses native `JSON`.
+  ## From a message to an answer
 
-  ## Example
-
-  With a client registered as `MyApp.TypeSafe`:
+  A request has two parts. The **state** is the data you want the model to
+  read. The **questions** map tells it what to decide. You choose a string
+  ID for each question and use that same ID to retrieve its answer.
 
   ```elixir
-  TypeSafe.system_one(MyApp.TypeSafe,
-    state: %{message: "Please refund the duplicate charge."},
-    questions: %{
-      "team" => TypeSafe.choice("Which team?", %{"billing" => nil, "technical" => nil}),
-      "refund" => TypeSafe.noul("Is a refund requested?")
-    }
+  result = TypeSafe.system_one(MyApp.TypeSafe,
+    state: "I was charged twice. Please refund the extra payment.",
+    questions: %{"refund" => TypeSafe.noul("Does the customer ask for a refund?")}
   )
+
+  case result do
+    {:ok, response} -> {:ok, response.answers["refund"].noul}
+    {:error, error} -> {:error, error.kind, error.status}
+  end
   ```
 
-  Batch independent questions about the same state in one call. For separate
-  states, use bounded tasks sharing a supervised client. See the
-  [getting started guide](guides/getting-started.md) for complete setup, and
-  `TypeSafe.Client` for capacity and lifecycle behavior.
+  Here `{:ok, 0.98}` would mean a 98% estimated probability of yes.
+  Add more questions to the map to evaluate the same message in one request.
+  You can also [try a simulated answer](guides/testing.md#try-a-question-in-iex)
+  without an API key.
+
+  ## Pick an answer type
+
+  | Goal | Build a question | Read the result |
+  | --- | --- | --- |
+  | Select a label | `choice/2` | `TypeSafe.Answer.Choice` |
+  | Rate on a scale | `score/2` | `TypeSafe.Answer.Score` |
+  | Estimate the probability of yes | `noul/1` or `noul/2` | `TypeSafe.Answer.Noul` |
+  | Locate an item in an image | `box/1` with `image/2` | `TypeSafe.Answer.Box` |
+
+  [Compare all four question types](guides/questions.md) or
+  [choose a model and send an image](guides/models-and-images.md).
   """
   alias TypeSafe.{Client, Error, Image, Model, Question, Request, Response}
 
   @doc """
-  Builds a Choice question with 1–255 named options.
+  Asks the model to pick one of 1–255 labels you supply.
+
+  Use Choice when the answer needs to be a known value, such as a team name.
+  Read the selected label with `response.answers["team"].choice`.
 
   `instructions` can be a string, JSON-compatible map, or list. `criteria` is a
   map of non-empty string labels to descriptions; a description may be a string,
@@ -57,10 +70,11 @@ defmodule TypeSafe do
     do: %Question{type: :choice, instructions: instructions, criteria: criteria}
 
   @doc """
-  Builds a Score question with 2–10 ordered descriptive levels.
+  Rates the input on a scale of 2–10 levels that you define.
 
-  Level indices start at zero. A returned score is probability-weighted and may
-  fall between levels; with three levels its range is 0–2, not 0–1 or 0–3.
+  List the levels from lowest to highest. The first level is 0. With three
+  levels, `response.answers["urgency"].score` ranges from 0 to 2 and can
+  fall between levels. See [how the score is calculated](guides/questions.md#rank-urgency-with-score).
   Instructions and level descriptions can contain structured JSON values.
 
   Questions are validated by `system_one/2`. Answers use `TypeSafe.Answer.Score`.
@@ -79,7 +93,11 @@ defmodule TypeSafe do
     do: %Question{type: :score, instructions: instructions, criteria: criteria}
 
   @doc """
-  Builds a Noul question, whose answer estimates the probability of yes.
+  Builds a yes/no question for `system_one/2`.
+
+  Read the probability of yes with `response.answers["refund"].noul`.
+  Use a numeric comparison when branching on this value. Elixir treats
+  every number, including `0.0`, as truthy.
 
   Optional criteria must contain exactly the string keys `"true"` and `"false"`.
   Omit criteria when the instructions alone explain the decision. The returned
@@ -102,7 +120,10 @@ defmodule TypeSafe do
     do: %Question{type: :noul, instructions: instructions, criteria: criteria}
 
   @doc """
-  Builds a Box question to locate a target in a referenced image.
+  Asks where a target appears in an image.
+
+  See the [Box example](guides/models-and-images.md#locate-a-target-with-box)
+  for a complete request including the image reference.
 
   Requires an image in `:assets` and Jev 1.14 or later. The answer is a
   `TypeSafe.Answer.Box`. Ask a separate Noul to check for presence, as a Box
@@ -122,11 +143,15 @@ defmodule TypeSafe do
   For example, use `TypeSafe.image(File.read!("mug.png"), :png)`. See the
   [model and image guide](guides/models-and-images.md) for upload examples.
   """
+  @doc group: "Image inputs"
   @spec image(binary(), Image.format()) :: Image.t()
   def image(data, format), do: %Image{data: data, format: format}
 
   @doc """
-  Lists the authenticated account's available model names and aliases.
+  Returns the model names and aliases the service lists for your account.
+
+  Success returns `{:ok, models}`, where each entry is a `TypeSafe.Model`.
+  For failures, see `TypeSafe.Error`.
 
   Uses the client's endpoint, deadline and retry policy. An alias list can
   omit usable versioned IDs. Evaluations never require a discovery call.
@@ -141,7 +166,12 @@ defmodule TypeSafe do
   def list_models(client), do: Client.evaluate(client, Request.list_models())
 
   @doc """
-  Evaluates state and returns `{:ok, response}` or `{:error, error}`.
+  Sends one or more questions about the same input to TypeSafe AI.
+
+  Success returns `{:ok, %TypeSafe.Response{}}`. Use the string ID you sent
+  to look up each answer, for example `response.answers["team"].choice`.
+  Failures return `{:error, %TypeSafe.Error{}}`. See the
+  [error handling examples](guides/errors-and-retries.md).
 
   `client` is a PID or registered name on the calling node. Requests use local
   monotonic deadlines; remote-node client references return `:unavailable`.
@@ -170,14 +200,22 @@ defmodule TypeSafe do
   before contacting the client. Custom structs require a native `JSON.Encoder`
   implementation or conversion to plain JSON-compatible data.
 
-  Successful answers preserve question IDs and option labels as strings. The
-  response type depends on each question; see `TypeSafe.Response`. Match
-  the `:kind` and `:status` fields of `TypeSafe.Error` for failures, rather than
-  matching message text. An ambiguous transport failure is not retried by default.
-
   ## Examples
 
-  Invalid input is rejected without accessing a client:
+  With a supervised client, this call asks for a single label. It can incur
+  a charge. The retry setting limits it to one attempt.
+
+  ```elixir
+  TypeSafe.system_one(MyApp.TypeSafe,
+    state: %{message: "Please reverse the duplicate charge."},
+    questions: %{
+      "team" => TypeSafe.choice("Which team?", %{"billing" => nil, "technical" => nil})
+    },
+    retry: [max_attempts: 1]
+  )
+  ```
+
+  An empty question map fails locally, before the client opens a connection.
 
       iex> {:error, error} = TypeSafe.system_one(:unused_client, state: "Hello", questions: %{})
       iex> error.kind

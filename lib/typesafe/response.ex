@@ -1,27 +1,38 @@
 defmodule TypeSafe.Response do
   @moduledoc """
-  A successful evaluation returned by `TypeSafe.system_one/2`.
+  The successful result of `TypeSafe.system_one/2`.
 
-  * `:model` is the actual model identifier returned by the service, which may
-    differ from an alias supplied in the request.
-  * `:answers` maps the original string question IDs to `TypeSafe.Answer.Choice`,
-    `TypeSafe.Answer.Score`, `TypeSafe.Answer.Noul`, or `TypeSafe.Answer.Box` structs.
-  * `:usage` contains `:input_tokens` and `:output_tokens`, non-negative integers
-    reported for this successful evaluation. It does not aggregate prior attempts
-    or provide billing information for failed requests.
+  See a [complete response](guides/responses.md) with answers, probabilities,
+  confidence and token usage.
 
-  Each requested question must have an answer of the matching type. The client
-  rejects missing/extra answers, invalid values, or inconsistent probability
-  keys as `:invalid_response`. Dynamic IDs and labels remain strings.
+  ## Read an answer by its question ID
+
+  If the request included a question called `"team"`, look it up with
+  `response.answers["team"]`. The question ID is a string. The answer
+  itself is a struct with atom fields.
 
   ```elixir
-  case TypeSafe.system_one(MyApp.TypeSafe,
-         state: "Please refund me",
-         questions: %{"refund" => TypeSafe.noul("Refund requested?")}) do
-    {:ok, %TypeSafe.Response{answers: %{"refund" => answer}}} -> answer.noul
-    {:error, %TypeSafe.Error{kind: kind}} -> {:failed, kind}
-  end
+  %TypeSafe.Answer.Choice{choice: team} = response.answers["team"]
   ```
+
+  | Question | Answer struct | Main field |
+  | --- | --- | --- |
+  | Choice | `TypeSafe.Answer.Choice` | `choice` |
+  | Score | `TypeSafe.Answer.Score` | `score` |
+  | Noul | `TypeSafe.Answer.Noul` | `noul` |
+  | Box | `TypeSafe.Answer.Box` | `box` |
+
+  The client checks that each question has exactly one answer of the
+  expected type. Missing or extra answers, invalid values and inconsistent
+  probability keys produce an `:invalid_response` error.
+
+  ## Check the model and token usage
+
+  - `response.model` identifies the model that answered. It may differ
+    from an alias such as `"jev-latest"`.
+  - `response.usage.input_tokens` and `response.usage.output_tokens` count
+    tokens for the successful attempt only. Earlier attempts and failed
+    requests are excluded. Use the service's billing records for totals.
   """
   alias TypeSafe.Answer.{Box, Choice, Noul, Score}
   alias TypeSafe.Error

@@ -1,7 +1,13 @@
 # Jev models, images and long context
 
-Version 0.2.0 introduces image inputs, Box questions, long context and
-model discovery. Existing text evaluations keep their defaults.
+Jev is the family of models that answers your System One questions.
+Use the default `jev-latest` for your first request. If you need the same
+version across runs, choose an exact model ID. If you need to locate an
+object, choose a version that supports Box.
+
+These examples use the [supervised client](getting-started.md).
+Each call to `TypeSafe.system_one/2` sends the supplied input to TypeSafe AI
+and may incur a charge. Use files you have permission to share.
 
 ## Choose a model
 
@@ -56,8 +62,9 @@ The client never calls discovery implicitly or falls back to another model.
 
 ## Longer inputs
 
-Set `long_context: true` on individual evaluations to send
-`TypeSafe-Danger-Zone-Long-Context: true`. Omission and `false` leave it off.
+If a transcript exceeds the usual token limits, set `long_context: true`
+on that call. The client sends `TypeSafe-Danger-Zone-Long-Context: true`
+for that request only. Replace `transcript.txt` with the path to your file.
 
 ```elixir
 TypeSafe.system_one(MyApp.TypeSafe,
@@ -71,15 +78,20 @@ TypeSafe.system_one(MyApp.TypeSafe,
 The default limits are 64k tokens for state plus all questions and 32k
 for state plus any one question. Opting in raises both to 262k. The server
 counts tokens. This option leaves the TypeSafe API's 32 MiB request body
-limit in place. [Custom hosts](configuration.md#tls-and-endpoints) set their own limits for
-text-only requests.
+limit in place. [Custom hosts](configuration.md#tls-and-endpoints) set their
+own limits for text-only requests.
 
 ## Send images
 
-Wrap raw file bytes with `TypeSafe.image/2` and pass a nonempty `:assets`
-map. Its presence enables `TypeSafe-Danger-Zone-Images: true` for that
-request. Images work with the original three question types on every
-public release. You can combine images and `:long_context`.
+Suppose you have a file called `shelf.jpg` in your working directory.
+To ask about it, give the image a reference and use it in two places.
+
+1. Put the reference in the state where you want the model to see the image.
+2. Use the same reference as a key in `:assets`. Its value is the image
+   built from the raw file bytes and format.
+
+The client sends the file and the question together. The service never
+needs access to your local path.
 
 ```elixir
 ref = Base.url_encode64(:crypto.strong_rand_bytes(18))
@@ -92,6 +104,14 @@ TypeSafe.system_one(MyApp.TypeSafe,
 )
 ```
 
+The client sends multipart data by default and adds the
+`TypeSafe-Danger-Zone-Images: true` header when you supply assets. To send
+base64 JSON instead, add `asset_encoding: :json` to the call. Pass the
+same raw bytes either way. The client handles encoding. You can also
+combine images with `long_context: true`.
+
+### Avoid missing or repeated images
+
 - Use fresh, distinct references. Matching happens inside string values,
   even in the middle of a word. Nested state, instructions and criteria
   can contain references. Object keys, question IDs and Choice labels
@@ -100,13 +120,15 @@ TypeSafe.system_one(MyApp.TypeSafe,
   like `"Does the product match #{ref}?"` or a Choice description like
   `%{"match" => ref, "other" => "Different product"}`. Put a shared image
   in state once. Each repeated match adds to the expanded request size.
-- The default `asset_encoding: :multipart` sends the JSON request first,
-  then one binary part per image. Set `asset_encoding: :json` to let the
-  client base64-encode the bytes. This adds roughly one third to their size.
-  Pass raw bytes in both modes. The client buffers the encoded body and
-  reuses it on retries, so bound concurrency for large uploads.
+- Base64 adds roughly one third to the file size. If you approach the
+  request limit, keep the default multipart format. The client buffers
+  the body for retries, so limit concurrent uploads.
 
 ### Locate a target with Box
+
+For a still PNG called `shelf.png`, ask whether a red mug is present and
+where it is. The example uses the coordinates only if the first answer
+meets an illustrative threshold.
 
 ```elixir
 ref = Base.url_encode64(:crypto.strong_rand_bytes(18))
@@ -125,7 +147,9 @@ ref = Base.url_encode64(:crypto.strong_rand_bytes(18))
 # Example threshold only. Calibrate on your own images.
 if response.answers["present"].noul >= 0.9 do
   %TypeSafe.Answer.Box{box: edges, confidence: confidence} = response.answers["location"]
-  {edges.left, edges.top, edges.right, edges.bottom, confidence}
+  %{box: edges, confidence: confidence}
+else
+  :needs_review
 end
 ```
 

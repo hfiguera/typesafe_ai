@@ -1,29 +1,70 @@
 # Errors and retries
 
-`TypeSafe.system_one/2` returns either `{:ok, %TypeSafe.Response{}}` or
-`{:error, %TypeSafe.Error{}}`. Match the error's `:kind` and optional `:status`;
-message wording may change.
+First check **who rejected the request**. An `:overloaded` error means the
+local client had no room to accept it. An `:http` error with status 429 means
+the service received it and asked you to slow down. Adding connections can
+make a rate limit worse.
+
+Match on `error.kind` and, for HTTP errors, `error.status`. The wording of
+`error.message` may change. This example uses the
+[supervised client](getting-started.md).
 
 ```elixir
-case TypeSafe.system_one(MyApp.TypeSafe,
-       state: "Please refund me",
-       questions: %{"refund" => TypeSafe.noul("Refund requested?")}) do
-  {:ok, response} ->
-    {:ok, response.answers["refund"].noul}
+result = TypeSafe.system_one(MyApp.TypeSafe,
+  state: "Please refund the extra payment.",
+  questions: %{"refund" => TypeSafe.noul("Is a refund requested?")}
+)
 
-  {:error, %TypeSafe.Error{kind: :http, status: 401}} ->
-    {:error, :invalid_credentials}
-
-  {:error, %TypeSafe.Error{kind: :overloaded}} ->
-    {:error, :busy}
-
-  {:error, %TypeSafe.Error{kind: :timeout}} ->
-    {:error, :deadline_exceeded}
-
-  {:error, %TypeSafe.Error{} = error} ->
-    {:error, error}
+case result do
+  {:ok, response} -> {:ok, response.answers["refund"].noul}
+  {:error, %{kind: :http, status: 401}} -> {:error, :invalid_credentials}
+  {:error, %{kind: :http, status: 429}} -> {:error, :rate_limited}
+  {:error, %{kind: :overloaded}} -> {:error, :client_full}
+  {:error, %{kind: :timeout}} -> {:error, :deadline_exceeded}
+  {:error, error} -> {:error, error}
 end
 ```
+
+The client has already applied its retry policy by the time you receive
+the error. Before resubmitting a request, consider whether the original
+could have been processed and billed.
+
+## Troubleshooting
+
+For an `:http` error, use the status to choose your next step. The client
+omits the server response body, so start with the request you sent.
+
+| Status | What to try |
+| --- | --- |
+| 400 Bad Request | Try a short text input and one question. If that works, check [token limits](models-and-images.md#longer-inputs), nested data and [image references](models-and-images.md#avoid-missing-or-repeated-images) before adding the rest back. |
+| 401 Unauthorized | Set the correct key and [restart with the new options](configuration.md#rotate-an-api-key). Check authentication with `TypeSafe.list_models(MyApp.TypeSafe)`. |
+| 413 Payload Too Large | Reduce the bytes you send. Split the input or resize images and use multipart uploads. Long context leaves the 32 MiB body limit in place. |
+| 422 Unprocessable Entity | Check the [question types and criteria](questions.md). For example, supply a description for each Score level. |
+| 429 Too Many Requests | Slow down new submissions. Check the organization's request and token limits. Reduce concurrency or spread work over time. |
+| 529 Overloaded | The service is temporarily busy. Defer work until later if the client has exhausted its retry policy. |
+
+See [TypeSafe's request rules](https://docs.typesafe.ai/api/errors) for
+the full list of service errors. A local `:validation` error can also
+indicate an oversized request. In that case no bytes were sent.
+
+### The client is unavailable
+
+Run `Process.whereis(MyApp.TypeSafe)` in the IEx session making the call.
+If it returns `nil`, check the name and start the application with
+`iex -S mix` from its project directory. In standalone IEx, run the
+client setup first. If you started an unnamed client, pass its PID
+directly. The [example application](getting-started.md) deliberately
+skips the client in tests.
+
+### The call times out
+
+Check [request duration and attempts](telemetry.md). A timeout can include
+time waiting in the local queue or for a retry. Try a single attempt with
+`retry: [max_attempts: 1]` on a small synthetic input to isolate delays.
+That check makes a live request and may incur a charge. If only bursts
+time out, [limit concurrent work](configuration.md#bound-concurrent-work).
+If individual requests need more time, increase `:timeout` within your
+application's deadline. A timed-out request may already have been billed.
 
 ## Failure categories
 
@@ -33,24 +74,24 @@ end
 | `:validation` | Invalid request options, question schema, or JSON input. Correct the input. |
 | `:transport` | Connection, TLS, or socket failure. A submitted evaluation may already have been processed. |
 | `:timeout` | The deadline expired, or the next retry delay would exhaust it. Check load and timing before resubmitting. |
-| `:overloaded` | The client's outstanding request limit is reached. Apply backpressure or reduce concurrency. |
+| `:overloaded` | The client's outstanding request limit is reached. Start fewer tasks or defer new work. |
 | `:http` | A non-success HTTP status after applying the retry policy. Inspect `:status`. |
 | `:invalid_response` | Malformed JSON, inconsistent answers, or an oversized response. Not retried automatically. |
 | `:unavailable` | The client process could not serve the call, including shutdown. Check supervision and registration. |
 
-Invalid per-request retry policies produce `:configuration`; other invalid
-evaluation options normally produce `:validation`. The client checks Box support
-after selecting the effective model and applies the
+An invalid retry policy produces `:configuration` even on an individual call.
+Other invalid evaluation options usually produce `:validation`. The client
+checks Box support after selecting the effective model and applies the
 [request size limits](configuration.md#tls-and-endpoints) after encoding.
 Validation failures never submit a network request.
 See [image limits](models-and-images.md#limits-and-errors)
-for server-side checks. Ordinary evaluation failures are returned as
-values, not raised exceptions.
+for server-side checks.
 
 ## Default policy
 
 Both `TypeSafe.Client.start_link/1` and `TypeSafe.system_one/2` accept `:retry` as
-a keyword list or a validated `TypeSafe.Retry` struct. Defaults are:
+a keyword list or a validated `TypeSafe.Retry` struct. The default policy allows
+one initial attempt and up to two retries for HTTP 429 or 529.
 
 ```elixir
 retry_policy = [
@@ -68,14 +109,14 @@ Pass it as `retry: retry_policy` in client or request options.
 returned immediately unless you explicitly add them to `:statuses`.
 
 A per-request policy **replaces** the client policy. Omitted fields take the
-library defaults, not the client values. For example, overriding only
+library defaults. For example, overriding only
 `max_attempts: 2` also selects the default statuses and disables transport replay,
 even if the client was configured differently.
 
 Backoff selects a random delay from zero to the smaller of `:max_delay` and
 `:base_delay * 2 ** (attempt - 1)`. A valid `Retry-After` header, expressed as
 integer seconds or an HTTP date, takes precedence even above `:max_delay`.
-Every attempt and wait shares the original deadline; it is never reset. If the
+All attempts and waits share the original deadline. If the
 delay cannot fit in the remaining time, the call returns `:timeout` immediately.
 
 ## Early HTTP/1 responses
@@ -89,13 +130,13 @@ fresh connection on the same worker, even when transport retries are disabled.
 
 ## Transport replay
 
-Failure to establish a connection is returned directly. Once a request has been
-submitted, a transport failure is ambiguous: the service may already have
-processed and billed the evaluation. The default policy does not replay it.
-Enable `retry_transport: true` only when the application accepts that ambiguity.
+Connection failures before submission return immediately. A connection
+can also drop after the service has processed and billed an evaluation.
+The default policy avoids replaying such requests. Enable
+`retry_transport: true` only if you accept the risk of duplicate charges.
 The SDK does not provide an idempotency key or exactly-once guarantee.
 
-During a [hot upgrade](configuration.md#hot-upgrades-from-0-1-1), the client
+During a [hot upgrade](hot-upgrades.md), the client
 never replays requests already sent on an incompatible connection. Those
 requests return `:transport` even when transport retries are enabled.
 
@@ -107,11 +148,11 @@ example application's interactive and evaluation commands use a single attempt.
 
 Errors produced by the library exclude server bodies and low-level exception
 details. They retain the HTTP status for HTTP errors. The library does not log
-credentials, request state, or response bodies; formatted GenServer status is
+credentials, request state, or response bodies. Formatted GenServer status is
 redacted. Privileged process inspection such as `:sys.get_state/1` can still
 access the process's actual memory.
 
-`TypeSafe.Error.new/3` stores its supplied message unchanged; it does not redact
+`TypeSafe.Error.new/3` stores its supplied message unchanged. It does not redact
 arbitrary strings. Use fixed descriptions if constructing your own errors.
 For request timing, attempts, and outcomes without recording prompts, use
 [telemetry](telemetry.md).

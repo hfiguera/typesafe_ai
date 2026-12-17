@@ -1,15 +1,19 @@
 defmodule TypeSafe.Retry do
   @moduledoc """
-  Bounded retry policy. `max_attempts` includes the initial request.
+  Controls when the client tries a request again and how long it waits.
 
-  By default only explicit HTTP 429 and 529 responses are retried. Set
-  `retry_transport: true` to permit replay after an ambiguous connection failure;
-  the original evaluation may already have been processed and billed.
+  By default, the client makes up to three attempts for HTTP 429 and 529.
+  To make a single attempt, pass `retry: [max_attempts: 1]` when you start
+  the client or call `TypeSafe.system_one/2`.
+
+  If a connection drops after submission, the service may already have
+  processed and billed the evaluation. Enable `retry_transport: true` only
+  if you can accept a duplicate evaluation.
 
   Configure a policy with the client's `:retry` option or override it per call
   to `TypeSafe.system_one/2`. A per-call policy replaces the client policy;
-  omitted fields take the defaults below. Setting `max_attempts: 1` disables
-  retries. An initial connection failure is returned directly.
+  omitted fields take the defaults below. An initial connection failure
+  is returned directly.
 
   | Field | Default | Accepted values |
   | --- | --- | --- |
