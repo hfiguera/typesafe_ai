@@ -277,6 +277,13 @@ are offline, using local TCP/TLS and HTTP/2 fixtures. CI tests the minimum
 runtime on Linux and the development runtime on
 Linux and macOS. Quality checks run on the development runtime.
 
+Run `scripts/test_hot_upgrade.sh` from a checkout with the `v0.1.1` tag to
+test [hot upgrades](guides/configuration.md#hot-upgrades-from-0-1-1). The
+script builds that release and the current source using their respective
+production lockfiles in temporary directories. It may download Hex packages.
+Each scenario uses a separate VM and a local TLS fixture. Hex may flag
+advisories in the historical build.
+
 An opt-in smoke script makes **one real, billable evaluation** with the three
 text question types and no retries:
 

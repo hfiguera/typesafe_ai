@@ -129,11 +129,20 @@ and scheduling; the default five-second task timeout is often too short.
 
 ## Hot upgrades from 0.1.1
 
-Existing clients can keep their connections when you load the updated
-TypeSafe modules. On the first call, the worker that owns the Registry
-entry adds the endpoint type from its configuration. A pool keeps its
-round-robin counter. Queued evaluations and retries reuse their original
-JSON bytes, deadlines and retry policy.
+Load the TypeSafe and transport modules together. A single client and every
+pool worker keep their PIDs. The first call updates the Registry entry using
+the worker's endpoint configuration. The pool keeps its round-robin counter.
+
+The client reuses compatible connections. When Mint or HPAX changes the
+connection layout, the worker retires the old socket and reconnects as needed.
+Queued evaluations and scheduled retries keep their original request bytes,
+deadlines and retry policy.
+
+For an uninterrupted upgrade, pause new submissions and let outstanding calls
+finish before replacing the dependencies. A request already sent on an
+incompatible connection can have been processed by the service. The client
+returns a `:transport` error for that request without replaying it, even with
+`retry_transport: true`.
 
 ## Deadlines and cancellation
 

@@ -23,6 +23,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The hot-upgrade test builds the release tagged v0.1.1.
+          fetch-depth: 0
       - uses: erlef/setup-beam@v1
         id: beam
         with:
@@ -44,6 +47,8 @@ jobs:
         env:
           MIX_ENV: test
       - run: mix test
+      - run: scripts/test_hot_upgrade.sh
+        if: matrix.os == 'ubuntu-24.04'
 
   quality:
     runs-on: ubuntu-24.04

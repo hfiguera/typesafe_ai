@@ -11,8 +11,9 @@
   image uploads to any host. Custom hosts retain their own text request limits.
 - Preserve the `jev-latest` default, free-form model names, text question
   validation and the existing connection, retry and telemetry settings.
-- Keep running single clients and pools usable across a hot code upgrade
-  from 0.1.1, including queued JSON requests and retries.
+- Keep single clients, pools, queued requests and scheduled retries across
+  a hot upgrade from 0.1.1. Reconnect when Mint or HPAX changes the connection
+  layout and report interrupted evaluations without replaying them.
 
 ## 0.1.1 — 2026-09-17
 

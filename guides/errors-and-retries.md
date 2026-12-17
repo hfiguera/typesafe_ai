@@ -86,6 +86,10 @@ processed and billed the evaluation. The default policy does not replay it.
 Enable `retry_transport: true` only when the application accepts that ambiguity.
 The SDK does not provide an idempotency key or exactly-once guarantee.
 
+During a [hot upgrade](configuration.md#hot-upgrades-from-0-1-1), the client
+never replays requests already sent on an incompatible connection. Those
+requests return `:transport` even when transport retries are enabled.
+
 Application-level retries create a **new** logical request with a new deadline.
 Account for the client's own retry policy when adding retries around it. The
 example application's interactive and evaluation commands use a single attempt.

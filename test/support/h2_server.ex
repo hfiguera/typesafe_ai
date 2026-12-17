@@ -66,6 +66,11 @@ defmodule TypeSafe.H2Server do
     state
   end
 
+  defp frame(state, 4, 1, 0, "") do
+    send(state.owner, {:h2_settings_ack, self()})
+    state
+  end
+
   defp frame(state, 1, flags, stream, payload) do
     {:ok, headers, decoder} = HPAX.decode(payload, state.decoder)
 

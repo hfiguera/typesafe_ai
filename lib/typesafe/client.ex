@@ -164,6 +164,7 @@ defmodule TypeSafe.Client do
      %{
        config: config,
        conn: nil,
+       transport_checked: true,
        connector: nil,
        requests: %{},
        refs: %{},
@@ -182,6 +183,33 @@ defmodule TypeSafe.Client do
   defp upgrade_route(current, _config), do: current
 
   @impl true
+  def code_change(_old_version, state, _extra), do: {:ok, check_transport(state)}
+
+  # Plain module replacement skips code_change/3. Check each existing worker
+  # before its first callback, including a socket event or an upload continuation.
+  defp check_transport(state) do
+    state = Map.put(state, :transport_checked, true)
+
+    if is_nil(state.conn) or Connection.compatible?(state.conn) do
+      state
+    else
+      Connection.discard(state.conn, state.config)
+
+      # Only dispatched calls have a stream ref. Their outcome is unknown:
+      # an upgrade must never submit them again. Keep the queue and backoff timers.
+      error = Error.new(:transport, "Transport upgraded; evaluation may have been processed")
+
+      state.refs
+      |> Map.values()
+      |> Enum.reduce(%{state | conn: nil}, &finish(&2, &1, {:error, error}))
+      |> pump()
+    end
+  end
+
+  @impl true
+  def handle_call(message, from, state) when not is_map_key(state, :transport_checked),
+    do: handle_call(message, from, check_transport(state))
+
   def handle_call({:upgrade_route, key}, _from, state) do
     case Registry.update_value(TypeSafe.PoolRegistry, key, &upgrade_route(&1, state.config)) do
       {route, _previous} -> {:reply, [{self(), route}], state}
@@ -200,18 +228,22 @@ defmodule TypeSafe.Client do
   end
 
   @impl true
+  def handle_info(message, state) when not is_map_key(state, :transport_checked),
+    do: handle_info(message, check_transport(state))
+
   def handle_info({:typesafe_connected, pid, result}, %{connector: {pid, monitor}} = state) do
     Process.demonitor(monitor, [:flush])
     state = %{state | connector: nil}
 
-    case activate(result) do
+    case activate(result, state.config) do
       {:ok, conn} -> {:noreply, pump(%{state | conn: conn})}
+      :stale -> {:noreply, pump(state)}
       {:error, _reason} -> {:noreply, fail_waiting(state)}
     end
   end
 
   def handle_info({:typesafe_connected, _pid, {:ok, conn}}, state) do
-    Mint.HTTP.close(conn)
+    close(conn, state.config)
     {:noreply, state}
   end
 
@@ -275,7 +307,7 @@ defmodule TypeSafe.Client do
 
   @impl true
   def terminate(_reason, state) do
-    close(state.conn)
+    close(state.conn, state.config)
     stop_connector(state.connector)
 
     Enum.each(Map.keys(state.requests), fn id ->
@@ -650,7 +682,7 @@ defmodule TypeSafe.Client do
   end
 
   defp disconnect(state) do
-    close(state.conn)
+    close(state.conn, state.config)
     ids = Map.values(state.refs)
     state = %{state | conn: nil, refs: %{}, uploads: MapSet.new()}
 
@@ -665,20 +697,37 @@ defmodule TypeSafe.Client do
     end)
   end
 
-  defp activate({:ok, conn}) do
+  defp activate({:ok, conn}, config) do
+    # The connector can finish after the worker has already upgraded.
+    if Connection.compatible?(conn) do
+      set_active(conn)
+    else
+      Connection.discard(conn, config)
+      :stale
+    end
+  end
+
+  defp activate(error, _config), do: error
+
+  defp set_active(conn) do
     case Mint.HTTP.set_mode(conn, :active) do
       {:ok, conn} ->
         {:ok, conn}
 
       {:error, reason} ->
-        close(conn)
+        Mint.HTTP.close(conn)
         {:error, reason}
     end
   end
 
-  defp activate(error), do: error
-  defp close(nil), do: :ok
-  defp close(conn), do: Mint.HTTP.close(conn)
+  defp close(nil, _config), do: :ok
+
+  defp close(conn, config) do
+    if Connection.compatible?(conn),
+      do: Mint.HTTP.close(conn),
+      else: Connection.discard(conn, config)
+  end
+
   defp cancel_timer(nil), do: :ok
   defp cancel_timer(timer), do: Process.cancel_timer(timer)
   defp stop_connector(nil), do: :ok

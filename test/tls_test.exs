@@ -108,6 +108,8 @@ defmodule TypeSafe.TLSTest do
     first = Task.async(fn -> evaluate(client) end)
     assert_receive {:h2_request, worker, stream1, headers, _body}, 2_000
     assert {":path", "/v1/systemone"} in headers
+    # Initial requests may be sent before the peer's SETTINGS arrive.
+    assert_receive {:h2_settings_ack, ^worker}, 2_000
     second = Task.async(fn -> evaluate(client) end)
     assert_receive {:h2_request, ^worker, stream2, _headers, _body}
     third = Task.async(fn -> evaluate(client) end)
@@ -138,6 +140,8 @@ defmodule TypeSafe.TLSTest do
     second = Task.async(fn -> evaluate(client) end)
     assert_receive {:h2_request, worker2, stream2, _headers, _body}, 2_000
     refute worker1 == worker2
+    assert_receive {:h2_settings_ack, ^worker1}, 2_000
+    assert_receive {:h2_settings_ack, ^worker2}, 2_000
     third = Task.async(fn -> evaluate(client) end)
     assert_receive {:h2_request, ^worker1, stream3, _headers, _body}
     fourth = Task.async(fn -> evaluate(client) end)
