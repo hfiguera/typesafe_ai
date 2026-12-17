@@ -8,7 +8,7 @@ evaluating state with typed questions while managing connections and responses
 internally.
 
 The implementation follows this design. See README.md for the complete public
-configuration and operational behavior. This document describes version 0.1.1.
+configuration and operational behavior. This document describes version 0.2.0.
 The client uses the MIT license; see [LICENSE](LICENSE).
 The source repository is [hfiguera/typesafe_ai](https://github.com/hfiguera/typesafe_ai).
 
@@ -27,26 +27,31 @@ for models beyond Jev. Package and module names do not need to match.
 | `TypeSafe` | Public evaluation API and question helpers. |
 | `TypeSafe.Client` | Supervised client and Mint connection ownership. |
 | `TypeSafe.Question` | Question representation and validation. |
+| `TypeSafe.Image` | PNG and JPEG inputs for evaluation. |
+| `TypeSafe.Model` | Model metadata from discovery. |
+| `TypeSafe.Upgrade` | Coordinated atomic upgrades from 0.1.1. |
 | `TypeSafe.Response` | Structured answers, model, and token usage. |
 | `TypeSafe.Error` | Structured client, transport, and API errors. |
 
-For version 0.1.1, add the dependency as:
+Install version 0.2.0 with the following dependency.
 
 ```elixir
-{:typesafe_ai, "~> 0.1.1"}
+{:typesafe_ai, "~> 0.2.0"}
 ```
 
 ## TypeSafe's API
 
-TypeSafe evaluates a shared `state` using three question types:
+TypeSafe evaluates a shared `state` using four question types.
 
 - **Choice:** select from defined options and return their probabilities and confidence.
 - **Score:** evaluate descriptive levels and return a probability-weighted score,
   the level probabilities, and confidence.
 - **Noul:** return the probability that a yes/no statement is true. There is no
   separate confidence field.
+- **Box** locates a target in a referenced image and returns normalized
+  rectangle edges and optional confidence on Jev 1.14 and 1.16.
 
-Evaluation uses an HTTPS request with a JSON body:
+Text evaluation uses an HTTPS request with a JSON body.
 
 ```http
 POST https://api.typesafe.ai/v1/systemone
@@ -55,7 +60,10 @@ Content-Type: application/json
 ```
 
 The request contains `state`, `model`, and `questions`. The response contains
-`model`, `answers`, and token `usage`. No WebSocket transport is documented.
+`model`, `answers`, and token `usage`. Images add `assets` and use multipart
+uploads by default, with base64 JSON available as an option. Long context
+and images each require a per-request opt-in header. Model discovery uses
+`GET /v1/models` and is independent of evaluation.
 
 Independent questions about the same state should share one request. A subsequent
 request is needed when its input or questions depend on an earlier answer.
@@ -386,11 +394,12 @@ CI runs the minimum runtime on Linux and the pinned development runtime on Linux
 and macOS. Dialyzer includes Mix and Credence in its PLT to analyze the project
 Mix task as well as the runtime library.
 
-## Initial scope
+## Scope in 0.2.0
 
 - Mint transport and a supervised client connection owner.
 - Native `JSON` encoding and decoding; Elixir 1.18+ and Erlang/OTP 27+ required.
-- Choice, Score, and Noul question helpers.
+- Choice, Score, Noul and Box question helpers.
+- Model discovery, PNG and JPEG inputs, and opt-in long context.
 - `system_one/2` with structured responses and errors.
 - Configurable authentication, model, endpoint, deadlines, and retries.
 - Tests against a local server for response assembly, connection reuse,
@@ -398,9 +407,8 @@ Mix task as well as the runtime library.
 - Documentation showing supervision setup and batched questions.
 - Credo, ExSlop, ExDNA, Credence, and Dialyzer checks in the development and CI workflow.
 
-Pooling is part of the next performance iteration, with measured results and
-regression tests. Keep additional convenience APIs for demonstrated use cases.
-No WebSocket layer is needed for the documented API.
+The [upgrade guide](guides/configuration.md#hot-upgrades-from-0-1-1) covers
+single clients and pools during atomic and staged upgrades from 0.1.1.
 
 ## References
 

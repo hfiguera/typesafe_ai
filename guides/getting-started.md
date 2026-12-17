@@ -10,11 +10,11 @@ Add `typesafe_ai` to your application's dependencies in `mix.exs`:
 
 ```elixir
 defp deps do
-  [{:typesafe_ai, "~> 0.1.1"}]
+  [{:typesafe_ai, "~> 0.2.0"}]
 end
 ```
 
-To use the development version from the
+To track the development branch of the
 [GitHub repository](https://github.com/hfiguera/typesafe_ai) instead:
 
 ```elixir
@@ -114,7 +114,7 @@ may be billable.
 | `TypeSafe.box/1` | A target in a referenced image, Jev 1.14 or later | Normalized edges and optional confidence |
 
 See [models and images](models-and-images.md) for Box, image uploads, long
-context and model discovery in the development version.
+context and model discovery in 0.2.0.
 
 A three-level Score ranges from **0 to 2** and may fall between levels. Noul
 returns a probability, not a Boolean, and has no separate confidence field.

@@ -1,7 +1,7 @@
 # Jev models, images and long context
 
-This guide describes the development version. The image, Box, long-context
-and discovery APIs are new since 0.1.1.
+Version 0.2.0 introduces image inputs, Box questions, long context and
+model discovery. Existing text evaluations keep their defaults.
 
 ## Choose a model
 

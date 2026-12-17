@@ -8,8 +8,8 @@ support tickets. Explicit Elixir policy rules choose simulated routes.
 It needs **only `TYPESAFE_API_KEY`**. No second LLM provider, `jido_ai`, database,
 or payment integration is required. The example lives in the complete source
 checkout; it is not included in the installed Hex package. Its
-[README](https://github.com/hfiguera/typesafe_ai/blob/main/examples/support_triage/README.md)
-and [evaluation guide](https://github.com/hfiguera/typesafe_ai/blob/main/examples/support_triage/EVALUATION.md)
+[README](https://github.com/hfiguera/typesafe_ai/blob/v0.2.0/examples/support_triage/README.md)
+and [evaluation guide](https://github.com/hfiguera/typesafe_ai/blob/v0.2.0/examples/support_triage/EVALUATION.md)
 contain the full workflow and metric definitions.
 
 ## Run an interactive ticket
@@ -55,6 +55,10 @@ and 8 synthetic held-out tickets, including multi-message cases:
 mix triage.eval --dataset datasets/support.jsonl --output results/development.json
 mix triage.eval --dataset datasets/support_held_out.jsonl --output results/held-out.json
 ```
+
+To compare a specific Jev release with the default, use a separate output file
+for each run. For example, pin Jev 1.16 with
+`mix triage.eval --model jev-1.16.0 --output results/jev-1.16.0.json`.
 
 It reports department correctness separately from final route correctness,
 automatic routing coverage and mistakes, required human review recall, failures,
