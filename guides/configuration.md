@@ -162,6 +162,12 @@ The API does not expose an option to disable verification. If you supply a CA
 bundle, it replaces the default store for that client.
 
 `:base_url` defaults to `https://api.typesafe.ai`. An optional path prefix is
-preserved before `/v1/systemone`. Credentials, queries, and fragments in the URL
+preserved before `/v1/systemone` and `/v1/models`. Credentials, queries, and fragments in the URL
 are rejected. Plain HTTP is supported for local fixtures or explicitly configured
 endpoints. Authentication is always supplied through the client's `:api_key`.
+
+For [US-only processing](https://docs.typesafe.ai/api/regional-endpoints),
+start the client with `base_url: "https://api.us.typesafe.ai"`. TypeSafe
+lists this endpoint at 1.1× the model rate. The default endpoint uses
+automatic routing. Model selection is independent of region. See
+[models and images](models-and-images.md) for version pins and discovery.

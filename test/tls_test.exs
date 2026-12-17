@@ -160,6 +160,39 @@ defmodule TypeSafe.TLSTest do
     for task <- [first, second, fourth, fifth], do: assert({:ok, _} = Task.await(task))
   end
 
+  test "HTTP/2 keeps upload headers separate from concurrent bodyless discovery" do
+    owner = self()
+
+    server =
+      server({:raw, fn transport, socket -> H2Server.serve(transport, socket, owner) end},
+        alpn_preferred_protocols: ["h2"]
+      )
+
+    client = client(server)
+    data = :binary.copy(<<255, 0>>, 100_000)
+
+    upload =
+      Task.async(fn ->
+        evaluate(client, long_context: true, assets: %{"hello" => TypeSafe.image(data, :jpeg)})
+      end)
+
+    assert_receive {:h2_request, worker, stream, headers, body}, 3_000
+    assert {"typesafe-danger-zone-images", "true"} in headers
+    assert {"typesafe-danger-zone-long-context", "true"} in headers
+    assert {"content-length", to_string(byte_size(body))} in headers
+    assert :binary.match(body, data) != :nomatch
+
+    listing = Task.async(fn -> TypeSafe.list_models(client) end)
+    assert_receive {:h2_request, ^worker, get_stream, get_headers, ""}, 1_000
+    assert {":path", "/v1/models"} in get_headers
+    assert {":method", "GET"} in get_headers
+    refute Enum.any?(get_headers, fn {key, _} -> String.starts_with?(key, "typesafe-") end)
+    send(worker, {:respond, get_stream, ~s({"models":[]})})
+    assert {:ok, []} = Task.await(listing)
+    send(worker, {:respond, stream, TestServer.success()})
+    assert {:ok, _} = Task.await(upload)
+  end
+
   test "HTTP/2 uploads beyond flow-control windows and cancels only the expired stream" do
     owner = self()
 
@@ -170,11 +203,13 @@ defmodule TypeSafe.TLSTest do
 
     client = client(server)
     large = String.duplicate("a", 90_000)
-    upload = Task.async(fn -> evaluate(client, state: large) end)
-    assert_receive {:h2_request, worker, stream1, _headers, body}, 2_000
+    upload = Task.async(fn -> evaluate(client, state: large, long_context: true) end)
+    assert_receive {:h2_request, worker, stream1, headers, body}, 2_000
+    assert {"typesafe-danger-zone-long-context", "true"} in headers
     assert JSON.decode!(body)["state"] == large
     expiring = Task.async(fn -> evaluate(client, timeout: 100) end)
-    assert_receive {:h2_request, ^worker, stream2, _headers, _body}
+    assert_receive {:h2_request, ^worker, stream2, plain, _body}
+    refute {"typesafe-danger-zone-long-context", "true"} in plain
     assert {:error, %Error{kind: :timeout}} = Task.await(expiring)
     assert_receive {:h2_cancel, ^stream2}
     send(worker, {:respond, stream1, TestServer.success()})
@@ -208,7 +243,11 @@ defmodule TypeSafe.TLSTest do
 
       large =
         Task.async(fn ->
-          evaluate(client, state: String.duplicate("x", @body_bytes), timeout: timeout)
+          evaluate(client,
+            state: String.duplicate("x", @body_bytes),
+            long_context: true,
+            timeout: timeout
+          )
         end)
 
       assert_receive {:h2_data, ^worker, stream, 16_384}, 1_000

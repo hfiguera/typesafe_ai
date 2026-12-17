@@ -10,7 +10,7 @@ system. Events contain no request state, questions, bodies, headers, or keys.
 | --- | --- | --- |
 | `[:typesafe, :request, :start]` | `system_time` in native time units | `request_id` |
 | `[:typesafe, :request, :retry]` | `delay` in milliseconds; `attempt` just completed | `request_id`; `status` (HTTP integer or `nil`) |
-| `[:typesafe, :request, :stop]` | `duration` in milliseconds; `attempts`; `input_tokens` and `output_tokens` on success | `request_id`; `outcome` |
+| `[:typesafe, :request, :stop]` | `duration` in milliseconds; `attempts`; `input_tokens` and `output_tokens` on evaluation success | `request_id`; `outcome` |
 
 `:request_id` is an Erlang reference identifying a logical request, shared across
 its attempts. It is not a service request ID or a serializable identifier.
@@ -25,6 +25,8 @@ events. A retry event is emitted only when another attempt is scheduled.
 Duration includes queueing, connection setup, uploads, response collection,
 response decoding/validation, and retry waits after input encoding. **It is already in milliseconds**, unlike the
 start event's native-unit timestamp. Do not apply native-unit conversion to it.
+Discovery through `TypeSafe.list_models/1` emits the same lifecycle events
+without token counts. Model names, image bytes and references are omitted.
 Token counts describe the successful attempt only, not total billable usage
 across retries or failed requests.
 

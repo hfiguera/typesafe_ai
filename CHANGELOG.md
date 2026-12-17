@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Discover model names with `TypeSafe.list_models/1` and `TypeSafe.Model`.
+- Enable long context per call and attach PNG/JPEG images as multipart or
+  base64 JSON on Jev 1.13, 1.14 and 1.16.
+- Locate image targets with `TypeSafe.box/1` and `TypeSafe.Answer.Box` on
+  Jev 1.14 and 1.16. Reject Box on an effective `jev-1.13.0` pin.
+- Validate encoded requests against the service's 32 MiB limit before upload.
+- Preserve the `jev-latest` default, free-form model names, text question
+  validation and the existing connection, retry and telemetry settings.
+
 ## 0.1.1 — 2026-09-17
 
 The existing evaluation API and default single-connection configuration are

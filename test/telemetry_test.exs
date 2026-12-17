@@ -5,6 +5,37 @@ defmodule TypeSafe.TelemetryTest do
   def record(event, measurements, metadata, owner),
     do: send(owner, {event, measurements, metadata})
 
+  test "discovery omits token counts and failed uploads keep media private" do
+    handler = make_ref()
+    :ok = :telemetry.attach(handler, [:typesafe, :request, :stop], &__MODULE__.record/4, self())
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    server =
+      start_supervised!(
+        {TestServer,
+         handler: fn
+           %{line: "GET " <> _} -> {:reply, 200, ~s({"models":[]}), []}
+           request -> {:reply, 413, request.body, []}
+         end}
+      )
+
+    client = start_supervised!({Client, api_key: "secret", base_url: TestServer.url(server)})
+    assert {:ok, []} = TypeSafe.list_models(client)
+    assert_receive {_, measures, %{outcome: :ok}}
+    assert Enum.sort(Map.keys(measures)) == [:attempts, :duration]
+
+    assert {:error, %{kind: :http, status: 413} = error} =
+             TypeSafe.system_one(client,
+               state: "photo",
+               questions: %{"q" => TypeSafe.noul("Mug?")},
+               assets: %{"photo" => TypeSafe.image("private-image", :png)}
+             )
+
+    assert_receive {_, failed, %{outcome: :http} = metadata}
+    assert failed.attempts == 1
+    refute inspect({error, failed, metadata}) =~ "private-image"
+  end
+
   test "telemetry correlates attempts and exposes only counts and safe metadata" do
     handler = make_ref()
     events = Enum.map([:start, :retry, :stop], &[:typesafe, :request, &1])

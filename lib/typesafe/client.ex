@@ -60,7 +60,7 @@ defmodule TypeSafe.Client do
   """
   use GenServer
 
-  alias TypeSafe.{Config, Connection, Error, Pool, Response, Retry}
+  alias TypeSafe.{Config, Connection, Error, Model, Pool, Response, Retry}
 
   # Use fewer upload steps for modest buffered bodies. Larger uploads retain
   # the smaller send budget so other streams can make progress.
@@ -91,7 +91,7 @@ defmodule TypeSafe.Client do
   | `:retry` | `[]` | Keyword options or a `TypeSafe.Retry` struct |
 
   Unknown options are rejected. `:base_url` must not contain credentials, a query,
-  or a fragment. Requests append `/v1/systemone` to its optional path prefix.
+  or a fragment. Requests append `/v1/systemone` or `/v1/models` to its optional path prefix.
   HTTPS verifies the certificate and hostname using OTP's CA store, or the
   supplied certificates. Verification cannot be disabled through these options.
 
@@ -132,7 +132,8 @@ defmodule TypeSafe.Client do
   end
 
   @doc false
-  @spec evaluate(GenServer.server(), map()) :: {:ok, Response.t()} | {:error, Error.t()}
+  @spec evaluate(GenServer.server(), map()) ::
+          {:ok, Response.t() | [Model.t()]} | {:error, Error.t()}
   def evaluate(client, request) do
     case Pool.evaluate(client, Map.delete(request, :schema)) do
       {:decode, body, deadline, id, attempts} ->
@@ -369,32 +370,29 @@ defmodule TypeSafe.Client do
   end
 
   defp submit(state, id, request) do
-    body = request.input.body
-    path = String.trim_trailing(state.config.uri.path || "", "/") <> "/v1/systemone"
+    input = request.input
+    path = String.trim_trailing(state.config.uri.path || "", "/") <> input.path
 
     headers = [
       {"authorization", "Bearer " <> state.config.api_key},
-      {"content-type", "application/json"},
-      {"accept", "application/json"},
-      {"content-length", Integer.to_string(byte_size(body))}
+      {"accept", "application/json"} | input.headers
     ]
+
+    mode = if input.body, do: :stream, else: nil
 
     request = %{request | attempt: request.attempt + 1, phase: :inflight}
     state = put_in(state.requests[id], request)
 
-    case Mint.HTTP.request(state.conn, "POST", path, headers, :stream) do
+    case Mint.HTTP.request(state.conn, input.method, path, headers, mode) do
       {:ok, conn, ref} ->
-        request = %{request | ref: ref, upload: body}
+        state = %{state | conn: conn, refs: Map.put(state.refs, ref, id)}
+        state = put_in(state.requests[id], %{request | ref: ref, upload: input.body})
 
-        state = %{
+        if input.body do
+          upload(%{state | uploads: MapSet.put(state.uploads, id)}, id)
+        else
           state
-          | conn: conn,
-            refs: Map.put(state.refs, ref, id),
-            uploads: MapSet.put(state.uploads, id),
-            requests: Map.put(state.requests, id, request)
-        }
-
-        upload(state, id)
+        end
 
       {:error, conn, _reason} ->
         state |> Map.put(:conn, conn) |> transport_failure(id) |> disconnect()
@@ -616,7 +614,7 @@ defmodule TypeSafe.Client do
     if now() >= deadline do
       {:error, Error.new(:timeout, "Request deadline exceeded")}
     else
-      result = Response.decode(body, schema)
+      result = if schema == :models, do: Model.decode(body), else: Response.decode(body, schema)
 
       if now() >= deadline,
         do: {:error, Error.new(:timeout, "Request deadline exceeded")},
@@ -686,7 +684,7 @@ defmodule TypeSafe.Client do
     end
   end
 
-  defp usage({:ok, response}), do: response.usage
+  defp usage({:ok, %Response{usage: usage}}), do: usage
   defp usage(_result), do: %{}
   defp outcome({:ok, _response}), do: :ok
   defp outcome({:error, error}), do: error.kind

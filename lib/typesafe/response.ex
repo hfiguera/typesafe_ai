@@ -5,7 +5,7 @@ defmodule TypeSafe.Response do
   * `:model` is the actual model identifier returned by the service, which may
     differ from an alias supplied in the request.
   * `:answers` maps the original string question IDs to `TypeSafe.Answer.Choice`,
-    `TypeSafe.Answer.Score`, or `TypeSafe.Answer.Noul` structs.
+    `TypeSafe.Answer.Score`, `TypeSafe.Answer.Noul`, or `TypeSafe.Answer.Box` structs.
   * `:usage` contains `:input_tokens` and `:output_tokens`, non-negative integers
     reported for this successful evaluation. It does not aggregate prior attempts
     or provide billing information for failed requests.
@@ -23,13 +23,13 @@ defmodule TypeSafe.Response do
   end
   ```
   """
-  alias TypeSafe.Answer.{Choice, Noul, Score}
+  alias TypeSafe.Answer.{Box, Choice, Noul, Score}
   alias TypeSafe.Error
 
   @typedoc "Model, typed answers, and token usage for one successful attempt."
   @type t :: %__MODULE__{
           model: String.t(),
-          answers: %{String.t() => Choice.t() | Score.t() | Noul.t()},
+          answers: %{String.t() => Box.t() | Choice.t() | Score.t() | Noul.t()},
           usage: %{input_tokens: non_neg_integer(), output_tokens: non_neg_integer()}
         }
   @enforce_keys [:model, :answers, :usage]
@@ -113,6 +113,18 @@ defmodule TypeSafe.Response do
       distribution?(probs, keys)
   end
 
+  defp valid_answer?(
+         %{
+           "type" => "box",
+           "box" => %{"left" => left, "right" => right, "top" => top, "bottom" => bottom},
+           "confidence" => confidence
+         },
+         %{type: "box"}
+       ) do
+    Enum.all?([left, right, top, bottom], &probability?/1) and left < right and top < bottom and
+      (is_nil(confidence) or probability?(confidence))
+  end
+
   defp valid_answer?(_answer, _schema), do: false
 
   defp distribution?(probs, keys) when is_map(probs) do
@@ -124,6 +136,18 @@ defmodule TypeSafe.Response do
 
   defp distribution?(_probs, _keys), do: false
   defp probability?(value), do: is_number(value) and value >= 0 and value <= 1
+
+  defp answer(%{"type" => "box", "box" => edges, "confidence" => confidence}) do
+    %Box{
+      box: %{
+        left: edges["left"],
+        right: edges["right"],
+        top: edges["top"],
+        bottom: edges["bottom"]
+      },
+      confidence: confidence
+    }
+  end
 
   defp answer(%{"type" => "noul"} = a), do: %Noul{noul: a["noul"]}
 

@@ -47,12 +47,15 @@ defmodule TypeSafe.Pool do
   defp evaluate_local(pid, request) do
     case lookup(pid) do
       [{_owner, {counter, size, model}}] ->
-        request = Request.encode_body(request, model)
-        index = rem(:atomics.add_get(counter, 1, 1) - 1, size)
-        dispatch(pid, request, index, size, size)
+        with {:ok, encoded} <- Request.encode_body(request, model) do
+          index = rem(:atomics.add_get(counter, 1, 1) - 1, size)
+          dispatch(pid, encoded, index, size, size)
+        end
 
       [{^pid, {:connection, model}}] ->
-        GenServer.call(pid, {:evaluate, Request.encode_body(request, model)}, :infinity)
+        with {:ok, encoded} <- Request.encode_body(request, model) do
+          GenServer.call(pid, {:evaluate, encoded}, :infinity)
+        end
 
       [] ->
         {:error, Error.new(:unavailable, "Client routing is unavailable")}

@@ -46,7 +46,7 @@ defmodule TypeSafe.MixProject do
   def application,
     do: [
       mod: {TypeSafe.Application, []},
-      extra_applications: [:logger, :ssl, :public_key, :inets]
+      extra_applications: [:logger, :crypto, :ssl, :public_key, :inets]
     ]
 
   defp docs do
@@ -60,6 +60,7 @@ defmodule TypeSafe.MixProject do
         {"README.md", title: "Overview"},
         "guides/getting-started.md",
         "guides/configuration.md",
+        "guides/models-and-images.md",
         "guides/errors-and-retries.md",
         "guides/telemetry.md",
         "guides/performance.md",
@@ -73,9 +74,11 @@ defmodule TypeSafe.MixProject do
         Releases: ["CHANGELOG.md", "LICENSE"]
       ],
       groups_for_modules: [
-        "Client API": [TypeSafe, TypeSafe.Client, TypeSafe.Question],
+        "Client API": [TypeSafe, TypeSafe.Client, TypeSafe.Question, TypeSafe.Image],
         Results: [
           TypeSafe.Response,
+          TypeSafe.Model,
+          TypeSafe.Answer.Box,
           TypeSafe.Answer.Choice,
           TypeSafe.Answer.Score,
           TypeSafe.Answer.Noul

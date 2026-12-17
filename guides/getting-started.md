@@ -54,7 +54,7 @@ one. A new application also needs `mod: {MyApp.Application, []}` in the list
 returned by its `application/0` function in `mix.exs`.
 
 The client validates its configuration at startup, but connects on the first
-evaluation. Successful startup does not verify the key with the service. The
+request. Successful startup does not verify the key with the service. The
 library never reads environment variables or macOS Keychain itself. See
 [configuration](configuration.md) for release runtime configuration and multiple
 clients.
@@ -111,6 +111,10 @@ may be billable.
 | `TypeSafe.choice/2` | 1–255 named options | Selected label, full probabilities, confidence |
 | `TypeSafe.score/2` | 2–10 ordered levels | Weighted zero-based level index, probabilities, legend, confidence |
 | `TypeSafe.noul/2` | A yes/no question, optionally with explicit criteria | Probability of yes from 0 to 1 |
+| `TypeSafe.box/1` | A target in a referenced image, Jev 1.14 or later | Normalized edges and optional confidence |
+
+See [models and images](models-and-images.md) for Box, image uploads, long
+context and model discovery in the development version.
 
 A three-level Score ranges from **0 to 2** and may fall between levels. Noul
 returns a probability, not a Boolean, and has no separate confidence field.

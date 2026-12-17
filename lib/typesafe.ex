@@ -3,7 +3,7 @@ defmodule TypeSafe do
   An Elixir client for the TypeSafe AI System One API.
 
   Designed for latency-sensitive applications. Evaluate shared state with Choice,
-  Score, and Noul questions, and receive validated, typed answers.
+  Score, Noul, and Box questions, and receive validated, typed answers.
 
   Start a `TypeSafe.Client` under your application's supervisor, then call
   `system_one/2`. Supervised connections, bounded concurrency and queues, request
@@ -31,7 +31,7 @@ defmodule TypeSafe do
   [getting started guide](guides/getting-started.md) for complete setup, and
   `TypeSafe.Client` for capacity and lifecycle behavior.
   """
-  alias TypeSafe.{Client, Error, Question, Request, Response}
+  alias TypeSafe.{Client, Error, Image, Model, Question, Request, Response}
 
   @doc """
   Builds a Choice question with 1–255 named options.
@@ -102,6 +102,45 @@ defmodule TypeSafe do
     do: %Question{type: :noul, instructions: instructions, criteria: criteria}
 
   @doc """
+  Builds a Box question to locate a target in a referenced image.
+
+  Requires an image in `:assets` and Jev 1.14 or later. The answer is a
+  `TypeSafe.Answer.Box`. Ask a separate Noul to check for presence, as a Box
+  always returns a rectangle even if the target is absent.
+
+      iex> TypeSafe.box("Locate the red mug").type
+      :box
+  """
+  @doc group: "Question helpers"
+  @spec box(String.t() | map() | list()) :: Question.t()
+  def box(instructions), do: %Question{type: :box, instructions: instructions}
+
+  @doc """
+  Wraps raw PNG or JPEG file bytes for the `:assets` option.
+
+  Supply a format of `:png`, `:jpg` or `:jpeg`. Validation occurs on submission.
+  For example, use `TypeSafe.image(File.read!("mug.png"), :png)`. See the
+  [model and image guide](guides/models-and-images.md) for upload examples.
+  """
+  @spec image(binary(), Image.format()) :: Image.t()
+  def image(data, format), do: %Image{data: data, format: format}
+
+  @doc """
+  Lists the authenticated account's available model names and aliases.
+
+  Uses the client's endpoint, deadline and retry policy. An alias list can
+  omit usable versioned IDs. Evaluations never require a discovery call.
+
+  ```elixir
+  {:ok, models} = TypeSafe.list_models(MyApp.TypeSafe)
+  Enum.map(models, & &1.name)
+  ```
+  """
+  @doc group: "Evaluation"
+  @spec list_models(GenServer.server()) :: {:ok, [Model.t()]} | {:error, Error.t()}
+  def list_models(client), do: Client.evaluate(client, Request.list_models())
+
+  @doc """
   Evaluates state and returns `{:ok, response}` or `{:error, error}`.
 
   `client` is a PID or registered name on the calling node. Requests use local
@@ -113,6 +152,12 @@ defmodule TypeSafe do
   * `:questions` (required) — a non-empty map from non-empty string IDs to
     `TypeSafe.Question` structs built with the question helpers.
   * `:model` — a non-empty model identifier overriding the client default.
+  * `:long_context` — set to `true` to request the experimental 262k token
+    limits for this request. Defaults to `false`.
+  * `:assets` — nonempty map of reference strings to `TypeSafe.Image` values.
+    Enables experimental image inputs. Reference each key in a string value
+    in state, instructions or criteria.
+  * `:asset_encoding` — `:multipart` (default) or `:json` (base64), with assets only.
   * `:timeout` — a positive overall deadline in milliseconds, overriding the
     client default. It starts after input encoding and includes queueing,
     connecting, uploads, response collection, and retry waits.
