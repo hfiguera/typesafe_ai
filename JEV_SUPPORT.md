@@ -131,9 +131,26 @@ input tokens, above the default per-question limit. The nine calls used
 
 Overlap is the area of intersection divided by the union of the predicted
 and known squares. These are single synthetic examples. The urgency shift
-illustrates why applications should retest thresholds. The live image cases
-used multipart PNG. Base64 JSON and JPEG were covered by offline tests.
+illustrates why applications should retest thresholds. The initial live
+image cases used multipart PNG.
 
 Discovery returned only `jev-latest` and `jev-preview`, both with timestamps
 in `release_date`. The first discovery call failed date-only validation.
 After adding support for timestamps, the live client decoded both entries.
+
+### Additional live image checks
+
+Nine further calls used the same 320×320 geometry with a centered 160×160
+red square. The multipart and base64 JSON JPEG cases used identical JPEG
+bytes (quality 95, 4:4:4). The base64 JSON PNG cases used the original PNG.
+All nine returned the requested pin and decoded successfully with retries
+disabled. They used 5,190 input and 276 output tokens in total.
+
+Each cell gives the red square probability followed by Box overlap (IoU)
+where supported. Jev 1.13 received only the presence question.
+
+| Model | JPEG multipart | JPEG base64 JSON | PNG base64 JSON |
+| --- | ---: | ---: | ---: |
+| `jev-1.13.0` | 1.00 | 1.00 | 1.00 |
+| `jev-1.14.0` | 0.98 / 73.7% | 0.98 / 73.7% | 0.97 / 72.5% |
+| `jev-1.16.0` | 0.96 / 90.7% | 0.96 / 90.7% | 0.96 / 89.0% |
