@@ -4,12 +4,47 @@ defmodule SupportTriage.Evaluation.WorkflowTest do
   alias SupportTriage.Evaluation.{CLI, Dataset, Report, Runner}
   alias SupportTriage.EvaluationFixture
   alias SupportTriage.Fixture
-  alias TypeSafe.{Client, TestServer}
+  alias TypeSafe.{Client, Guide, TestServer}
   @moduletag :tmp_dir
 
   defp client(handler) do
     server = start_supervised!({TestServer, handler: handler})
     start_supervised!({Client, api_key: "offline-test-key", base_url: TestServer.url(server)})
+  end
+
+  test "the guide's trial and full runs make the documented number of requests", %{tmp_dir: dir} do
+    guide = File.read!("../../guides/examples.md")
+
+    commands =
+      for block <- Guide.blocks(guide, "sh"),
+          "mix triage.eval " <> args <- String.split(block, "\n"),
+          do: OptionParser.split(args)
+
+    assert [["--limit", "1"] = trial, development, held_out] = commands
+    client = client(fn _ -> {:reply, 200, Fixture.body(), []} end)
+    assert {1, 1} = run_example(trial, client, Path.join(dir, "trial.json"))
+
+    counts =
+      for {name, args} <- [{"Development", development}, {"Held-out", held_out}] do
+        {tickets, requests} = run_example(args, client, dir)
+        assert guide =~ "| #{name} | #{tickets} | #{requests} |"
+        requests
+      end
+
+    assert guide =~ "**#{Enum.sum(counts)} requests**"
+  end
+
+  defp run_example(args, client, destination) do
+    # Keep the example's dataset and limit, but write reports under the test directory.
+    {args, output} =
+      case Enum.split_while(args, &(&1 != "--output")) do
+        {flags, []} -> {flags, destination}
+        {flags, ["--output", path]} -> {flags, Path.join(destination, Path.basename(path))}
+      end
+
+    capture_io(fn -> assert :ok = CLI.run(args ++ ["--output", output], client: client) end)
+    report = output |> File.read!() |> JSON.decode!()
+    {length(report["cases"]), report["summary"]["requests_recorded"]}
   end
 
   test "messages accumulate through Jido while expected labels never enter model input" do

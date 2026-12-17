@@ -11,10 +11,53 @@ defmodule TypeSafe.GuideExamplesTest do
     )
   end
 
-  defp module_example(module) do
+  defp module_examples(module) do
     {:docs_v1, _, _, _, %{"en" => docs}, _, _} = Code.fetch_docs(module)
-    [code] = Guide.blocks(docs)
+    Guide.blocks(docs)
+  end
+
+  defp module_example(module) do
+    [code] = module_examples(module)
     code
+  end
+
+  test "the error reference handles the current result even after an offline validation error" do
+    [simulate, handle] = module_examples(TypeSafe.Error)
+    {_, simulated} = Code.eval_string(simulate)
+    assert {:check_credentials, _} = Code.eval_string(handle, simulated)
+
+    client(fn _ -> {:reply, 401, "", []} end)
+    [_setup, request] = Guide.blocks(File.read!("README.md"))
+    {{:error, :http, 401}, fresh} = Code.eval_string(request)
+    assert {:check_credentials, _} = Code.eval_string(handle, fresh)
+
+    [validation] = Guide.blocks(File.read!("guides/testing.md"), "iex")
+    commands = for "iex> " <> line <- String.split(validation, "\n"), do: line
+    {:validation, stale} = Code.eval_string(Enum.join(commands, "\n"))
+
+    {{:error, :invalid_credentials}, latest} =
+      Code.eval_string(Guide.example("errors-and-retries", "result ="), stale)
+
+    assert latest[:error].kind == :validation
+    assert {:check_credentials, _} = Code.eval_string(handle, latest)
+  end
+
+  test "the API and error guides pass refund-only results to the response guide" do
+    client(fn _ -> Guide.reply(%{refund: %{type: "noul", noul: 0.98}}) end)
+    {_, stale} = Code.eval_string(Guide.example("responses", "result ="))
+    inspect_result = Guide.example("responses", "case result")
+    [_simulate, handle] = module_examples(TypeSafe.Error)
+
+    for request <- [module_example(TypeSafe), Guide.example("errors-and-retries", "result =")] do
+      {{:ok, 0.98}, vars} = Code.eval_string(request, stale)
+      assert {{:refund_probability, 0.98}, _} = Code.eval_string(inspect_result, vars)
+      assert {result, _} = Code.eval_string(handle, vars)
+      assert result == vars[:result]
+    end
+
+    {:ok, response} = stale[:result]
+    team_only = %{response | answers: Map.take(response.answers, ["team"])}
+    assert {["team"], _} = Code.eval_string(inspect_result, result: {:ok, team_only})
   end
 
   test "the sample replaces an earlier response and feeds the answer reference examples" do
@@ -71,9 +114,12 @@ defmodule TypeSafe.GuideExamplesTest do
 
     [_setup, request] = Guide.blocks(File.read!("README.md"))
     {{"billing", 0.99}, vars} = Code.eval_string(request)
+    inspect_result = Guide.example("responses", "case result")
+    assert {{"billing", 1.0, 0.99}, _} = Code.eval_string(inspect_result, vars)
     [team, urgency, refund, submit, inspect_answers, _structured] = Guide.examples("questions")
     {_, vars} = Code.eval_string(Enum.join([team, urgency, refund], "\n"), vars)
     {{"billing", 1.4, 0.98}, vars} = Code.eval_string(submit, vars)
+    assert {{"billing", 0.8, 0.98}, _} = Code.eval_string(inspect_result, vars)
     {details, _} = Code.eval_string(inspect_answers, vars)
     assert details.middle_level == "Needs a reply today"
     assert details.middle_probability == 0.4
