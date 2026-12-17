@@ -260,8 +260,9 @@ git clone https://github.com/hfiguera/typesafe_ai.git
 cd typesafe_ai
 ```
 
-The pinned development runtime is in `.tool-versions`. `mise install` can install
-it. Run commands sharing a build directory sequentially:
+Local development and CI use the same pinned runtime in `.tool-versions`.
+Install it with `asdf install` or `mise install` in the repository root.
+Run commands sharing a build directory sequentially:
 
 ```sh
 mix deps.get
