@@ -155,7 +155,8 @@ defmodule TypeSafe.Client do
   end
 
   def init(config) do
-    {:ok, _owner} = Registry.register(TypeSafe.PoolRegistry, self(), {:connection, config.model})
+    routing = {:connection, config.model, Config.endpoint_type(config)}
+    {:ok, _owner} = Registry.register(TypeSafe.PoolRegistry, self(), routing)
 
     {:ok,
      %{

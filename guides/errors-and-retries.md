@@ -39,9 +39,11 @@ end
 | `:unavailable` | The client process could not serve the call, including shutdown. Check supervision and registration. |
 
 Invalid per-request retry policies produce `:configuration`; other invalid
-evaluation options normally produce `:validation`. The client checks Box support after selecting the
-effective model and checks body size after encoding. Validation failures
-never submit a network request. See [image limits](models-and-images.md#limits-and-errors)
+evaluation options normally produce `:validation`. The client checks Box support
+after selecting the effective model and applies the
+[request size limits](configuration.md#tls-and-endpoints) after encoding.
+Validation failures never submit a network request.
+See [image limits](models-and-images.md#limits-and-errors)
 for server-side checks. Ordinary evaluation failures are returned as
 values, not raised exceptions.
 

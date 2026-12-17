@@ -91,21 +91,23 @@ defmodule TypeSafe.Request do
     Assets.wrap(assets, json)
   end
 
-  @spec encode_body(map(), String.t()) :: {:ok, map()} | {:error, Error.t()}
-  def encode_body(%{method: "GET"} = request, _model), do: {:ok, request}
+  @spec encode_body(map(), String.t(), :typesafe | :custom) :: {:ok, map()} | {:error, Error.t()}
+  def encode_body(request, model, endpoint \\ :typesafe)
+  def encode_body(%{method: "GET"} = request, _model, _endpoint), do: {:ok, request}
 
-  def encode_body(request, model) do
+  def encode_body(request, model, endpoint) do
     with :ok <- validate_box(request.box, request.assets, request.model || model) do
       body = body(request, model)
       size = IO.iodata_length(body)
-      encode_post(request, body, size)
+      encode_post(request, body, size, endpoint)
     end
   end
 
-  defp encode_post(_request, _body, size) when size > @body_limit,
-    do: {:error, Error.new(:validation, "Request body exceeds 32 MiB")}
+  defp encode_post(request, _body, size, endpoint)
+       when size > @body_limit and (endpoint == :typesafe or not is_nil(request.assets)),
+       do: {:error, Error.new(:validation, "Request body exceeds 32 MiB")}
 
-  defp encode_post(request, body, size) do
+  defp encode_post(request, body, size, _endpoint) do
     type = if request.assets, do: request.assets.content_type, else: "application/json"
 
     headers = [

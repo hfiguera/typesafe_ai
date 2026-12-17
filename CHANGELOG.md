@@ -7,7 +7,8 @@
   base64 JSON on Jev 1.13, 1.14 and 1.16.
 - Locate image targets with `TypeSafe.box/1` and `TypeSafe.Answer.Box` on
   Jev 1.14 and 1.16. Reject Box on an effective `jev-1.13.0` pin.
-- Validate encoded requests against the service's 32 MiB limit before upload.
+- Enforce the 32 MiB request limit on the default and US API hosts and on
+  image uploads to any host. Custom hosts retain their own text request limits.
 - Preserve the `jev-latest` default, free-form model names, text question
   validation and the existing connection, retry and telemetry settings.
 

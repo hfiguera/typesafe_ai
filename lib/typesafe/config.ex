@@ -36,6 +36,12 @@ defmodule TypeSafe.Config do
 
   def new(_opts), do: invalid()
 
+  @spec endpoint_type(%__MODULE__{}) :: :typesafe | :custom
+  def endpoint_type(%__MODULE__{uri: uri}) do
+    host = uri.host |> String.downcase(:ascii) |> String.trim_trailing(".")
+    if host in ["api.typesafe.ai", "api.us.typesafe.ai"], do: :typesafe, else: :custom
+  end
+
   @spec connect_options(struct()) :: keyword()
   def connect_options(config) do
     tls = if config.uri.scheme == "https", do: tls_options(config.transport_opts), else: []

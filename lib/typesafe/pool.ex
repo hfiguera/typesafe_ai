@@ -2,7 +2,7 @@ defmodule TypeSafe.Pool do
   @moduledoc false
   use Supervisor
 
-  alias TypeSafe.{Client, Error, Request}
+  alias TypeSafe.{Client, Config, Error, Request}
 
   @spec start_link(struct()) :: Supervisor.on_start()
   def start_link(config) do
@@ -13,6 +13,7 @@ defmodule TypeSafe.Pool do
   def init(config) do
     pool = self()
     counter = :atomics.new(1, signed: false)
+    routing = {counter, config.pool_size, config.model, Config.endpoint_type(config)}
 
     children =
       for index <- 0..(config.pool_size - 1) do
@@ -21,7 +22,7 @@ defmodule TypeSafe.Pool do
 
         init =
           if index == 0,
-            do: {worker, pool, {counter, config.pool_size, config.model}},
+            do: {worker, pool, routing},
             else: worker
 
         %{
@@ -46,14 +47,14 @@ defmodule TypeSafe.Pool do
 
   defp evaluate_local(pid, request) do
     case lookup(pid) do
-      [{_owner, {counter, size, model}}] ->
-        with {:ok, encoded} <- Request.encode_body(request, model) do
+      [{_owner, {counter, size, model, endpoint}}] ->
+        with {:ok, encoded} <- Request.encode_body(request, model, endpoint) do
           index = rem(:atomics.add_get(counter, 1, 1) - 1, size)
           dispatch(pid, encoded, index, size, size)
         end
 
-      [{^pid, {:connection, model}}] ->
-        with {:ok, encoded} <- Request.encode_body(request, model) do
+      [{^pid, {:connection, model, endpoint}}] ->
+        with {:ok, encoded} <- Request.encode_body(request, model, endpoint) do
           GenServer.call(pid, {:evaluate, encoded}, :infinity)
         end
 

@@ -2,12 +2,13 @@ defmodule TypeSafe.JevTest do
   use ExUnit.Case, async: true
 
   alias TypeSafe.Answer.{Box, Choice, Noul, Score}
-  alias TypeSafe.{Client, Error, Model, Question, Response, TestServer}
+  alias TypeSafe.{Client, Config, Error, Model, Question, Request, Response, TestServer}
 
   @pins ~w(jev-1.13.0 jev-1.14.0 jev-1.16.0)
   @names @pins ++ ~w(jev-latest jev-preview custom-next)
   @images "typesafe-danger-zone-images"
   @long "typesafe-danger-zone-long-context"
+  @body_limit 32 * 1024 * 1024
   @edges %{left: 0, right: 1, top: 0.3, bottom: 0.9}
   @box %{type: "box", box: @edges, confidence: nil}
   @usage %{input_tokens: 7, output_tokens: 1}
@@ -38,6 +39,18 @@ defmodule TypeSafe.JevTest do
 
   for size <- [1, 2] do
     @size size
+    test "pool_size #{@size} sends text over 32 MiB to a custom endpoint" do
+      client = client(&success/1, pool_size: @size)
+      state = :binary.copy("x", @body_limit)
+
+      assert {:ok, _} = evaluate(client, state: state)
+      assert_receive {:request, request}
+      assert request.line == "POST /proxy/v1/systemone HTTP/1.1"
+      assert byte_size(request.body) > @body_limit
+      assert request.headers["content-length"] == Integer.to_string(byte_size(request.body))
+      assert JSON.decode!(request.body)["state"] == state
+    end
+
     test "pool_size #{@size} sends each model unchanged and preserves the returned ID" do
       client = client(&success/1, pool_size: @size, model: "jev-1.14.0")
 
@@ -308,8 +321,8 @@ defmodule TypeSafe.JevTest do
 
     for {label, opts} <- cases do
       assert opts[:model] in @pins
-      assert {:ok, prepared} = TypeSafe.Request.prepare(opts)
-      assert {:ok, request} = TypeSafe.Request.encode_body(prepared, "other")
+      assert {:ok, prepared} = Request.prepare(opts)
+      assert {:ok, request} = Request.encode_body(prepared, "other")
       assert {@long, "true"} in request.headers == (label == :long)
       assert {@images, "true"} in request.headers == (label == :image)
       assert prepared.box == (label == :image and opts[:model] != "jev-1.13.0")
@@ -321,22 +334,40 @@ defmodule TypeSafe.JevTest do
     end
   end
 
-  test "limits image files and assembled bodies including framing and base64 expansion" do
+  test "the default and US API hosts enforce the inclusive 32 MiB text body limit" do
+    opts = [state: "", questions: %{"check" => TypeSafe.noul("?")}]
+    {:ok, empty} = Request.prepare(opts)
+    {:ok, default} = Config.new(api_key: "secret")
+    {:ok, us} = Config.new(api_key: "secret", base_url: "https://API.US.TypeSafe.ai:443/")
+    overhead = IO.iodata_length(Request.body(empty, default.model))
+    state = :binary.copy("x", @body_limit - overhead)
+    {:ok, exact} = Request.prepare(Keyword.put(opts, :state, state))
+    {:ok, over} = Request.prepare(Keyword.put(opts, :state, state <> "x"))
+
+    for config <- [default, us] do
+      endpoint = Config.endpoint_type(config)
+      assert {:ok, encoded} = Request.encode_body(exact, config.model, endpoint)
+      assert byte_size(encoded.body) == @body_limit
+
+      assert {:error, %Error{kind: :validation}} =
+               Request.encode_body(over, config.model, endpoint)
+    end
+  end
+
+  test "custom endpoints still limit image files and bodies including framing and base64 expansion" do
     size = 16 * 1024 * 1024
     bytes = :binary.copy("a", size)
     image = TypeSafe.image(bytes, :png)
     opts = [state: ["photo", "ref"], questions: %{"q" => TypeSafe.noul("?")}]
-    assert {:ok, _} = TypeSafe.Request.prepare([assets: %{"photo" => image}] ++ opts)
+    assert {:ok, _} = Request.prepare([assets: %{"photo" => image}] ++ opts)
 
     assert {:error, %Error{kind: :validation}} =
-             TypeSafe.Request.prepare(
-               [assets: %{"photo" => TypeSafe.image(bytes <> "a", :png)}] ++ opts
-             )
+             Request.prepare([assets: %{"photo" => TypeSafe.image(bytes <> "a", :png)}] ++ opts)
 
     assets = %{"photo" => image, "ref" => TypeSafe.image(binary_part(bytes, 0, size - 1), :jpg)}
 
     assert {:error, %Error{kind: :validation}} =
-             TypeSafe.Request.prepare([assets: assets, asset_encoding: :json] ++ opts)
+             Request.prepare([assets: assets, asset_encoding: :json] ++ opts)
 
     client = client(&success/1)
 

@@ -70,7 +70,9 @@ TypeSafe.system_one(MyApp.TypeSafe,
 
 The default limits are 64k tokens for state plus all questions and 32k
 for state plus any one question. Opting in raises both to 262k. The server
-counts tokens. This option leaves the 32 MiB request body limit in place.
+counts tokens. This option leaves the TypeSafe API's 32 MiB request body
+limit in place. [Custom hosts](configuration.md#tls-and-endpoints) set their own limits for
+text-only requests.
 
 ## Send images
 
@@ -146,7 +148,8 @@ and returns `:validation` for invalid inputs before network submission.
 - Use `:png`, `:jpg` or `:jpeg` and 1 byte through 16 MiB per file.
 - Each reference must be nonblank UTF-8, up to 1,024 bytes. Together the
   reference keys can use up to 65,536 bytes.
-- The encoded request must fit 32 MiB, including JSON and multipart framing.
+- On every host, an encoded request with images must fit 32 MiB, including
+  JSON and multipart framing.
 
 The service validates the actual image format and dimensions. Use still
 PNG or JPEG images, 280–1568 pixels on each side. The service also limits

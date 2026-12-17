@@ -166,6 +166,11 @@ preserved before `/v1/systemone` and `/v1/models`. Credentials, queries, and fra
 are rejected. Plain HTTP is supported for local fixtures or explicitly configured
 endpoints. Authentication is always supplied through the client's `:api_key`.
 
+The client checks the encoded request size against 32 MiB on `api.typesafe.ai`
+and `api.us.typesafe.ai`. For other hosts, the endpoint sets its own text-only
+request limit. [Image upload limits](models-and-images.md#limits-and-errors)
+apply on every host.
+
 For [US-only processing](https://docs.typesafe.ai/api/regional-endpoints),
 start the client with `base_url: "https://api.us.typesafe.ai"`. TypeSafe
 lists this endpoint at 1.1× the model rate. The default endpoint uses
