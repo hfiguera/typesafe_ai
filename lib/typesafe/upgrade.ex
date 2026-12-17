@@ -3,7 +3,7 @@ defmodule TypeSafe.Upgrade do
   Coordinates an atomic hot upgrade from TypeSafe 0.1.1 on the local node.
 
   Load this module first, then call `atomic_load/2` from your release process.
-  See the [upgrade guide](guides/configuration.md#hot-upgrades-from-0-1-1)
+  See the [upgrade guide](guides/hot-upgrades.md)
   for the complete procedure and the alternative staged upgrade.
   """
 

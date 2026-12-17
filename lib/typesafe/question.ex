@@ -1,24 +1,24 @@
 defmodule TypeSafe.Question do
   @moduledoc """
-  A question about the request's shared state.
+  A question to include in the `:questions` map of `TypeSafe.system_one/2`.
 
-  Use `TypeSafe.choice/2`, `TypeSafe.score/2`, `TypeSafe.noul/2`, or `TypeSafe.box/1` to construct
-  questions. Instructions and descriptions accept strings, maps, or lists.
-  Choice descriptions may also be nil when the label needs no explanation.
-  Question IDs are string keys and are not used by the model for inference.
+  Use the helper that matches the result your code needs. Each one builds a
+  struct locally. You can reuse a question across many evaluations.
 
-  Helpers only construct data; validation happens in `TypeSafe.system_one/2`.
-  The `:type` field is `:choice`, `:score`, `:noul`, or `:box`. `:instructions` describes
-  the evaluation and must not be `nil`. `:criteria` depends on the type:
+  | Helper | What to supply |
+  | --- | --- |
+  | `TypeSafe.choice/2` | A map of 1–255 string labels to descriptions. Use `nil` for a self-explanatory label. |
+  | `TypeSafe.score/2` | A list of 2–10 levels in ascending order. |
+  | `TypeSafe.noul/1` or `TypeSafe.noul/2` | A yes/no question, optionally with descriptions for both `"true"` and `"false"`. |
+  | `TypeSafe.box/1` | A description of the target. Supply the image through `:assets` when you submit the request. |
 
-  * Choice: a map with 1–255 non-empty string labels.
-  * Score: a list with 2–10 entries in ascending level order.
-  * Box: no criteria. An image must be referenced in the request.
-  * Noul: `nil`, or a map containing exactly `"true"` and `"false"`.
+  Put the meaning of the question in its instructions. The string ID you
+  choose, such as `"refund"`, connects the answer to your code. The model
+  does not use that ID to decide what you mean.
 
-  Use descriptive strings or structured JSON data for criteria. The local
-  representation also accepts `nil` descriptions; service-side validation may
-  impose further constraints. Nested values must be encodable by native `JSON`.
+  Instructions and descriptions accept JSON-compatible strings, maps and
+  lists. The client validates them at submission. See
+  [write questions and read answers](guides/questions.md) for examples.
   """
   alias TypeSafe.Error
 

@@ -1,8 +1,15 @@
 defmodule TypeSafe.Model do
   @moduledoc """
   A model or alias returned by `TypeSafe.list_models/1`.
-  The service's `release_date` string is preserved as an ISO 8601 date or
-  timestamp with a UTC offset. A list of aliases can omit supported versioned IDs.
+
+  Use `model.name` as the `:model` option on a client or an evaluation.
+  An alias can point to a different version over time. For repeatable
+  comparisons, [choose an exact version](guides/models-and-images.md#choose-a-model)
+  even if discovery lists only aliases.
+
+  The service also returns a `description` and a `release_date`. The client
+  preserves that date as a string, which can be an ISO 8601 date or a
+  timestamp including its UTC offset.
   """
   alias TypeSafe.Error
 

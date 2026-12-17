@@ -2,9 +2,16 @@ defmodule TypeSafe.Error do
   @moduledoc """
   A failure returned as `{:error, error}` by the client.
 
-  Match `:kind` and, for HTTP errors, `:status`; message text is descriptive and
-  is not a stable identifier. The client returns these errors instead of raising
-  them during normal evaluation.
+  Use the fields to decide what to do next. Match `:kind` first, then
+  `:status` for HTTP errors. The wording of `:message` can change.
+
+  ```elixir
+  case error do
+    %TypeSafe.Error{kind: :http, status: 401} -> :check_credentials
+    %TypeSafe.Error{kind: :overloaded} -> :defer_work
+    %TypeSafe.Error{kind: kind} -> {:failed, kind}
+  end
+  ```
 
   | Kind | Meaning |
   | --- | --- |

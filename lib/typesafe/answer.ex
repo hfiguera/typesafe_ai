@@ -1,16 +1,15 @@
 defmodule TypeSafe.Answer.Choice do
   @moduledoc """
-  The answer to a question built with `TypeSafe.choice/2`.
+  The label selected from the options you passed to `TypeSafe.choice/2`.
 
   * `:choice` is the selected string label from the question's criteria.
   * `:probabilities` maps every criterion label to a number from 0 to 1.
   * `:confidence` is a number from 0 to 1 supplied by the service and derived
     from the distribution. It is distinct from the selected label's probability.
 
-  These values are model outputs, not a measured guarantee of correctness.
-  Choose routing thresholds using examples from your application.
-
-  Given a response containing a question named `"team"`:
+  Use labeled tickets to decide which results to send for human review.
+  For a question named `"team"`, read the probability of the chosen label
+  from the distribution. See [probability and confidence](guides/responses.md#probability-and-confidence).
 
   ```elixir
   %TypeSafe.Answer.Choice{choice: team, probabilities: probabilities} =
@@ -31,7 +30,7 @@ end
 
 defmodule TypeSafe.Answer.Score do
   @moduledoc """
-  The answer to a question built with `TypeSafe.score/2`.
+  A rating on the scale you defined with `TypeSafe.score/2`.
 
   * `:score` is the probability-weighted level index. For `n` levels it ranges
     from 0 through `n - 1`, and may fall between levels.
@@ -41,9 +40,9 @@ defmodule TypeSafe.Answer.Score do
     distribution, not an application-specific accuracy measurement.
 
   For levels `["Routine", "Today", "Immediately"]`, a score of `1.4` is between
-  the second and third levels. It is not a percentage or a list index to pass
-  directly to `Enum.at/2`. Use the distribution and your own thresholds to decide
-  what action to take.
+  the second and third levels. Read the probability of the middle level
+  with `answer.probabilities["1"]`. See the [worked example](guides/questions.md#rank-urgency-with-score)
+  for the calculation.
   """
   @typedoc "A score, string-indexed probabilities and legend, and confidence."
   @type t :: %__MODULE__{
@@ -58,16 +57,16 @@ end
 
 defmodule TypeSafe.Answer.Noul do
   @moduledoc """
-  The answer to a question built with `TypeSafe.noul/2`.
+  The estimated probability of yes for a question built with `TypeSafe.noul/2`.
 
-  `:noul` is the probability of yes, from 0 to 1. There is no separate confidence
-  field and no automatic Boolean conversion. Your application decides whether
-  to act, ask for clarification, or request human review.
+  The `:noul` field ranges from 0 to 1. There is no separate confidence
+  field. Compare the value with a threshold before acting on it. Even
+  `0.0` is truthy in Elixir.
 
   ```elixir
   %TypeSafe.Answer.Noul{noul: probability} = response.answers["refund"]
 
-  # An illustrative policy; choose a threshold using your own evaluation data.
+  # Pick a threshold using your own labeled examples.
   refund_requested? = probability >= 0.8
   ```
   """
@@ -84,7 +83,15 @@ defmodule TypeSafe.Answer.Box do
   `:box` contains normalized edges measured from the top-left. Multiply
   `:left` and `:right` by image width, and `:top` and `:bottom` by height.
   `:confidence` ranges from 0 to 1 or is `nil` when unavailable.
-  Ask a separate Noul about presence before using a box to locate a target.
+  A Box always contains a rectangle. Ask a separate Noul about presence
+  before using these edges. See the [photo example](guides/models-and-images.md#locate-a-target-with-box).
+
+  These edges mark the middle 50% of each dimension in a 640 × 480 image.
+
+      iex> edges = %{left: 0.25, top: 0.25, right: 0.75, bottom: 0.75}
+      iex> {width, height} = {640, 480}
+      iex> {edges.left * width, edges.top * height, edges.right * width, edges.bottom * height}
+      {160.0, 120.0, 480.0, 360.0}
   """
   @type t :: %__MODULE__{
           box: %{top: number(), bottom: number(), left: number(), right: number()},

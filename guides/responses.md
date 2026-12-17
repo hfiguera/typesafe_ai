@@ -1,0 +1,75 @@
+# Understanding responses
+
+`TypeSafe.system_one/2` returns `{:ok, response}` or `{:error, error}`.
+If you ran the README example, type `result` in the same IEx session to
+inspect the original return value without sending another request.
+
+## Read the whole result
+
+Here is one actual result for the duplicate charge in the README. You can
+also paste it into IEx as sample data without making a request.
+
+```elixir
+result =
+  {:ok,
+   %TypeSafe.Response{
+     model: "jev-1.14.0",
+     answers: %{
+       "refund" => %TypeSafe.Answer.Noul{noul: 0.99},
+       "team" => %TypeSafe.Answer.Choice{
+         choice: "billing",
+         probabilities: %{"billing" => 1.0, "technical" => 0.0},
+         confidence: 1.0
+       }
+     },
+     usage: %{input_tokens: 338, output_tokens: 47}
+   }}
+```
+
+Use the **string ID** from the original question to look up the answer.
+Then use dot notation to access fields on the answer struct. For example,
+`"team"` identifies the question and `"billing"` is the selected label.
+
+```elixir
+case result do
+  {:ok, response} ->
+    team = response.answers["team"]
+    {team.choice, team.probabilities[team.choice], response.answers["refund"].noul}
+
+  {:error, error} ->
+    {:error, error.kind, error.status}
+end
+```
+
+The sample gives `{"billing", 1.0, 0.99}`. The first number belongs to
+the billing label. The second answers a different question, whether
+the customer wants a refund. See [questions and answers](questions.md)
+for the fields on each type.
+
+## Probability and confidence
+
+A Choice gives a probability for **each label**. Confidence summarizes
+how concentrated those probabilities are across **all labels**.
+
+For example, consider a ticket that mentions a return and a charge.
+In [TypeSafe's Choice example](https://docs.typesafe.ai/primitives/choice),
+billing leads with `0.54`, returns has `0.35` and shipping has `0.11`.
+The reported confidence is `0.31`. Billing wins, but returns is also
+plausible. This might be a good ticket to send to a person for review.
+
+A confidence of `0.31` does not tell you that 31% of those decisions will
+be correct. To choose a review threshold, try it on tickets with known
+teams and count both the incorrect routes and the tickets sent for review.
+Repeat the check after changing the model or the options.
+
+## Check model and usage
+
+- `response.model` records the version that answered. The example requested
+  the default alias `jev-latest`. [Aliases can move](models-and-images.md#choose-a-model).
+- `response.usage.input_tokens` and `response.usage.output_tokens` count tokens
+  for the successful attempt. Earlier attempts and failures may also consume
+  quota. Use your account's billing records to check total charges.
+
+If the service omits an answer or sends one of the wrong type, the client
+returns an [error](errors-and-retries.md#failure-categories) with kind
+`:invalid_response`. A successful response includes every question you sent.

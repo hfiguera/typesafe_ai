@@ -1,12 +1,25 @@
 # Getting started
 
-TypeSafe evaluates shared context against your questions and returns typed
-decisions. The Elixir client uses Mint over HTTP/1 or HTTP/2. It requires
-**Elixir 1.18+ and Erlang/OTP 27+**, and uses native `JSON` for encoding.
+Build a small support inbox that routes a ticket to a team and tells you
+whether the customer is asking for a refund. You will send the message once
+and read both answers from the same response.
 
-## Install
+You need Elixir 1.18+ and Erlang/OTP 27+. You can build and
+[test the example](testing.md) without credentials. For the live request
+in step 4, get a [TypeSafe API key](https://console.typesafe.ai/settings/keys).
 
-Add `typesafe_ai` to your application's dependencies in `mix.exs`:
+## 1. Install the client
+
+If you already have a supervised Mix application, use it and replace `MyApp`
+in the examples with your application's module name. Otherwise, create one.
+
+```sh
+mix new my_app --sup
+cd my_app
+```
+
+In `mix.exs`, add the `typesafe_ai` entry to the list returned by `deps/0`.
+Keep any dependencies you already have.
 
 ```elixir
 defp deps do
@@ -14,136 +27,135 @@ defp deps do
 end
 ```
 
-To track the development branch of the
-[GitHub repository](https://github.com/hfiguera/typesafe_ai) instead:
+Run `mix deps.get` from the project directory.
+
+## 2. Start one client with your application
+
+Create `config/runtime.exs` in the project root, creating the `config`
+directory if needed. If the file already exists, add the settings after
+its `import Config` line. This reads the key when the app starts in development
+or production. In tests the client stays off, even if a key is present.
 
 ```elixir
-{:typesafe_ai, git: "https://github.com/hfiguera/typesafe_ai.git", branch: "main"}
+import Config
+
+if config_env() == :test do
+  config :my_app, :typesafe, :disabled
+else
+  config :my_app, :typesafe, api_key: System.fetch_env!("TYPESAFE_API_KEY")
+end
 ```
 
-Then run `mix deps.get`. The package and OTP application are named `typesafe_ai`;
-the public module namespace is `TypeSafe`.
-
-When working on the library alongside another application, you can instead use
-`{:typesafe_ai, path: "../typesafe_ai"}`, adjusting the path to your local checkout.
-
-## Start a supervised client
-
-Set `TYPESAFE_API_KEY` in the environment using your usual secret provisioning.
-Read it in your application and pass it explicitly to the client:
+In `lib/my_app/application.ex`, replace the empty `children` list inside
+`start/2` with the following code. For an existing application, use its
+OTP app name in place of `:my_app` in both files and keep its existing
+children in the list.
 
 ```elixir
-defmodule MyApp.Application do
-  use Application
+typesafe_children =
+  case Application.fetch_env!(:my_app, :typesafe) do
+    :disabled -> []
+    options -> [{TypeSafe.Client, Keyword.put(options, :name, MyApp.TypeSafe)}]
+  end
 
-  @impl true
-  def start(_type, _args) do
-    children = [
-      {TypeSafe.Client,
-       name: MyApp.TypeSafe,
-       api_key: System.fetch_env!("TYPESAFE_API_KEY")}
-    ]
+children = typesafe_children
+```
 
-    Supervisor.start_link(children, strategy: :one_for_one, name: MyApp.Supervisor)
+Keep the existing call to `Supervisor.start_link/2`. In a project with other
+children, use `children = typesafe_children ++ existing_children`. Start the
+client before any worker that needs it during startup.
+
+Run `mix test` now. The generated tests should pass without a key.
+The client connects on the first request, so a successful application
+startup alone cannot tell you whether the service accepts the key.
+
+## 3. Ask two questions about one ticket
+
+Create `lib/my_app/inbox.ex`. The `state` is the information both questions
+can use. The keys in `questions` are how you find each answer later.
+
+```elixir
+defmodule MyApp.Inbox do
+  def classify(message, evaluate \\ &TypeSafe.system_one/2) do
+    questions = %{
+      "team" =>
+        TypeSafe.choice("Which team should handle this ticket?", %{
+          "billing" => "Charges, invoices and refunds",
+          "technical" => "Problems using the product"
+        }),
+      "refund" => TypeSafe.noul("Does the customer ask for a refund?")
+    }
+
+    case evaluate.(MyApp.TypeSafe,
+           state: %{message: message},
+           questions: questions,
+           retry: [max_attempts: 1]
+         ) do
+      {:ok, response} ->
+        {:ok,
+         %{
+           team: response.answers["team"].choice,
+           refund_probability: response.answers["refund"].noul,
+           model: response.model
+         }}
+
+      {:error, error} ->
+        {:error, error}
+    end
   end
 end
 ```
 
-Add this child to your existing supervision tree if the application already has
-one. A new application also needs `mod: {MyApp.Application, []}` in the list
-returned by its `application/0` function in `mix.exs`.
+Calling `classify/1` uses `TypeSafe.system_one/2` to send the request.
+The optional second argument lets [tests](testing.md#test-the-inbox) supply
+a function that returns a sample answer instead.
 
-The client validates its configuration at startup, but connects on the first
-request. Successful startup does not verify the key with the service. The
-library never reads environment variables or macOS Keychain itself. See
-[configuration](configuration.md) for release runtime configuration and multiple
-clients.
+`choice/2` selects one of the labels you supplied. `noul/1` estimates the
+probability of a yes answer. The example allows one attempt so you can see
+the first error directly. The [default policy](errors-and-retries.md#default-policy)
+allows up to three attempts for HTTP 429 and 529.
 
-## Evaluate shared context
+## 4. Run it
 
-With your application running, this makes one live evaluation:
+If you want to stay offline, continue with [the tests](testing.md#test-the-inbox).
+For a live request, set `TYPESAFE_API_KEY` in the shell that will launch IEx.
+In Bash or Zsh, run this command, paste your key and press Enter. Your input
+stays hidden. Keep the key out of source control.
 
-```elixir
-result =
-  TypeSafe.system_one(MyApp.TypeSafe,
-    state: %{message: "I was charged twice. Please refund the duplicate payment."},
-    questions: %{
-      "team" =>
-        TypeSafe.choice("Which team should handle this?", %{
-          "billing" => "Payments, invoices, and refunds",
-          "technical" => "Bugs and integration problems"
-        }),
-      "urgency" =>
-        TypeSafe.score("How urgently should we respond?", [
-          "Routine: can wait",
-          "Needs attention today",
-          "Immediate: work is blocked"
-        ]),
-      "refund" => TypeSafe.noul("Is a refund requested?")
-    },
-    timeout: 15_000,
-    retry: [max_attempts: 1]
-  )
-
-case result do
-  {:ok, %TypeSafe.Response{answers: answers, model: model, usage: usage}} ->
-    %TypeSafe.Answer.Choice{choice: team} = answers["team"]
-    %TypeSafe.Answer.Score{score: urgency} = answers["urgency"]
-    %TypeSafe.Answer.Noul{noul: refund_probability} = answers["refund"]
-
-    %{team: team, urgency: urgency, refund_probability: refund_probability,
-      model: model, usage: usage}
-
-  {:error, %TypeSafe.Error{kind: kind, status: status}} ->
-    {:evaluation_failed, kind, status}
-end
+```sh
+printf 'TypeSafe API key ' && read -rs TYPESAFE_API_KEY && export TYPESAFE_API_KEY
 ```
 
-Results vary with the state, questions, and model. This example disables retries
-to make the number of attempts explicit; normal clients default to at most three
-attempts for HTTP 429 and 529 responses. Live evaluations use service quota and
-may be billable.
-
-## Choose the right question type
-
-| Helper | Input | Result |
-| --- | --- | --- |
-| `TypeSafe.choice/2` | 1–255 named options | Selected label, full probabilities, confidence |
-| `TypeSafe.score/2` | 2–10 ordered levels | Weighted zero-based level index, probabilities, legend, confidence |
-| `TypeSafe.noul/2` | A yes/no question, optionally with explicit criteria | Probability of yes from 0 to 1 |
-| `TypeSafe.box/1` | A target in a referenced image, Jev 1.14 or later | Normalized edges and optional confidence |
-
-See [models and images](models-and-images.md) for Box, image uploads, long
-context and model discovery in 0.2.0.
-
-A three-level Score ranges from **0 to 2** and may fall between levels. Noul
-returns a probability, not a Boolean, and has no separate confidence field.
-Confidence is supplied by the service; it is not a measured guarantee of
-correctness. Set application thresholds using representative evaluation data.
-
-Question IDs, Choice labels, and probability/legend keys remain **strings**.
-Use `answers["team"]`, not `answers[:team]`. Token usage is a map with atom keys
-`:input_tokens` and `:output_tokens`, reported for the successful attempt only.
-
-## Supply JSON-compatible input
-
-State must be a string, map, or list. Nested values must be encodable with native
-`JSON`. Instructions and criterion descriptions can also be maps or lists; they
-do not need to be flattened into a text prompt. For example:
+Start `iex -S mix` from the project directory. Your app starts the named
+client automatically. The following call sends the ticket to TypeSafe AI
+and may incur a charge.
 
 ```elixir
-TypeSafe.choice(
-  %{task: "Choose a team", language: "Use the labels exactly as supplied"},
-  %{"billing" => %{handles: ["payments", "refunds"]}, "technical" => nil}
-)
+MyApp.Inbox.classify("I was charged twice. Please refund the extra payment.")
 ```
 
-Helpers only construct questions. `TypeSafe.system_one/2` validates the question
-set and encodes input before contacting the client. Custom structs need conversion
-to plain data or a native `JSON.Encoder` implementation; `Jason.Encoder` does not
-apply. Missing inputs and invalid questions return a validation error.
+The client uses `jev-latest` by default. This example shows the version
+that answered, which can change as the alias moves. Probabilities can vary.
 
-Batch independent questions about the **same state** in one call, including
-questions whose answers you might use only after choosing a route. For different
-states, share a client across bounded tasks; see [configuration](configuration.md).
-For an end-to-end application, see [the support triage example](examples.md).
+```elixir
+{:ok, %{team: "billing", refund_probability: 0.99, model: "jev-1.14.0"}}
+```
+
+Use the team to route the ticket. A high refund probability tells you what
+the customer wants. It says nothing about whether they qualify for a refund.
+Keep eligibility checks and any action that transfers money in your application.
+
+## If the first call fails
+
+| What you see | What to check |
+| --- | --- |
+| `System.EnvError` during startup | Set `TYPESAFE_API_KEY` before launching IEx, then restart it. |
+| `%TypeSafe.Error{kind: :unavailable}` | Check that `Process.whereis(MyApp.TypeSafe)` returns a PID on this node. |
+| `%TypeSafe.Error{kind: :http, status: 401}` | Set the correct key in the shell, then restart `iex -S mix`. See [key rotation](configuration.md#rotate-an-api-key). |
+| `%TypeSafe.Error{kind: :validation}` | Use nonempty string question IDs and JSON-compatible input. |
+
+For other failures, see [errors and retries](errors-and-retries.md).
+To build on this example, [inspect a complete response](responses.md),
+[add an urgency score](questions.md#rank-urgency-with-score),
+[send a photo](models-and-images.md#send-images), or
+[process multiple tickets concurrently](configuration.md#bound-concurrent-work).

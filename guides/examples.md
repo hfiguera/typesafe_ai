@@ -1,23 +1,29 @@
 # Support triage and evaluation
 
-The [repository](https://github.com/hfiguera/typesafe_ai) includes a standalone
-application in `examples/support_triage`.
-It uses Jido core for agent state transitions and TypeSafe for evaluating
-support tickets. Explicit Elixir policy rules choose simulated routes.
+Try a support ticket, add a follow-up and see whether the suggested team
+changes. The example application uses TypeSafe to evaluate each ticket,
+Jido to track the conversation and Elixir rules to decide whether a person
+should review it. The example simulates routing and never issues a refund.
 
-It needs **only `TYPESAFE_API_KEY`**. No second LLM provider, `jido_ai`, database,
-or payment integration is required. The example lives in the complete source
-checkout; it is not included in the installed Hex package. Its
+The example lives in the [source repository](https://github.com/hfiguera/typesafe_ai)
+under `examples/support_triage`. You need the repository checkout even if
+you have installed the Hex package. The example's
 [README](https://github.com/hfiguera/typesafe_ai/blob/v0.2.0/examples/support_triage/README.md)
 and [evaluation guide](https://github.com/hfiguera/typesafe_ai/blob/v0.2.0/examples/support_triage/EVALUATION.md)
 contain the full workflow and metric definitions.
 
 ## Run an interactive ticket
 
-From the repository root, with the API key in your environment:
+Set `TYPESAFE_API_KEY` in your environment. The interactive commands send
+ticket text to TypeSafe AI and may incur charges. To try the app offline,
+skip to [local tests](#validate-locally-without-credentials).
+
+If you already have the repository, open `examples/support_triage` and
+start with `mix deps.get`.
 
 ```sh
-cd examples/support_triage
+git clone https://github.com/hfiguera/typesafe_ai.git
+cd typesafe_ai/examples/support_triage
 mix deps.get
 mix deps.compile
 mix triage
@@ -31,7 +37,7 @@ Use the menu to add customer information, inspect probability distributions and
 score legends, view history, or start another ticket. A follow-up evaluates all
 messages together and shows how the answers and route changed.
 
-You can also run scripted demonstrations from the same directory:
+You can also run scripted demonstrations from the same directory.
 
 ```sh
 mix triage --sample duplicate
@@ -40,16 +46,14 @@ mix triage --batch
 mix triage --help
 ```
 
-These commands make real, potentially billable evaluations. Retries are disabled
-in both the TypeSafe calls and the Jido command. Ticket text and results are
-visible in the terminal. Routes are simulated: a refund route assigns review;
-it does not issue a payment or contact a customer.
+The TypeSafe calls and Jido command disable retries. Ticket text and
+results appear in your terminal. Use synthetic tickets when sharing a demo.
 
 ## Measure the same workflow
 
 The evaluation command exercises the same agent and policy, with labels withheld
 from the model. The bundled datasets contain 10 synthetic development tickets
-and 8 synthetic held-out tickets, including multi-message cases:
+and 8 synthetic held-out tickets, including multi-message cases.
 
 ```sh
 mix triage.eval --dataset datasets/support.jsonl --output results/development.json
@@ -69,20 +73,21 @@ another evaluated signal changes the decision.
 Saved JSON includes per-ticket outcomes, model identifiers, dataset and question
 fingerprints, policy fingerprint, thresholds, and runtime information. It does
 not contain the API key or customer message text. Existing result files are not
-overwritten; use a fresh output path for each run or omit `--output` to generate
+overwritten. Use a fresh output path for each run or omit `--output` to generate
 one automatically. Results are ignored by Git.
 
 Use development data to choose prompts and thresholds, then freeze those choices
-before evaluating held-out data. These small synthetic sets are regression aids,
-not evidence of real-world accuracy. Latency includes queueing and connection
-setup; observed usage can omit failed or interrupted evaluations. Review labels
-and use representative tickets before drawing broader conclusions.
+before evaluating held-out data. These small synthetic sets help catch
+regressions. To estimate real-world accuracy, review labels and use tickets
+that represent your workload. Latency includes queueing and connection setup.
+Usage counts can omit failed or interrupted evaluations.
 
 ## Validate locally without credentials
 
-From the example directory:
+Run these commands in `examples/support_triage`. You can leave the API key unset.
 
 ```sh
+mix deps.get
 mix test
 mix quality
 ```

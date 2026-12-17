@@ -57,30 +57,34 @@ defmodule TypeSafe.MixProject do
       # Markdown exports retain relative source links instead of rewriting them.
       assets: %{"guides" => "guides"},
       extras: [
-        {"README.md", title: "Overview"},
+        {"README.md", title: "Overview and quick start"},
         "guides/getting-started.md",
-        "guides/configuration.md",
+        "guides/testing.md",
+        "guides/questions.md",
+        "guides/responses.md",
         "guides/models-and-images.md",
+        "guides/examples.md",
         "guides/errors-and-retries.md",
+        "guides/configuration.md",
         "guides/telemetry.md",
         "guides/performance.md",
-        "guides/examples.md",
+        "guides/hot-upgrades.md",
         "CHANGELOG.md",
         {"LICENSE", title: "License"}
       ],
       groups_for_extras: [
-        "Start here": ["README.md", "guides/getting-started.md"],
-        Guides: ~r/guides\//,
+        "Start here": ["README.md", "guides/getting-started.md", "guides/testing.md"],
+        "Using TypeSafe": [
+          "guides/questions.md",
+          "guides/responses.md",
+          "guides/models-and-images.md",
+          "guides/examples.md"
+        ],
+        "Run in production": ~r/guides\//,
         Releases: ["CHANGELOG.md", "LICENSE"]
       ],
       groups_for_modules: [
-        "Client API": [
-          TypeSafe,
-          TypeSafe.Client,
-          TypeSafe.Question,
-          TypeSafe.Image,
-          TypeSafe.Upgrade
-        ],
+        "Client API": [TypeSafe, TypeSafe.Client, TypeSafe.Question, TypeSafe.Image],
         Results: [
           TypeSafe.Response,
           TypeSafe.Model,
@@ -89,7 +93,8 @@ defmodule TypeSafe.MixProject do
           TypeSafe.Answer.Score,
           TypeSafe.Answer.Noul
         ],
-        "Errors and retries": [TypeSafe.Error, TypeSafe.Retry]
+        "Errors and retries": [TypeSafe.Error, TypeSafe.Retry],
+        "Hot upgrades": [TypeSafe.Upgrade]
       ]
     ]
   end

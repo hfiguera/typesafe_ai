@@ -1,45 +1,57 @@
 # Configuration and concurrency
 
-`TypeSafe.Client.start_link/1` is the complete client option reference, including
-defaults and accepted values. `TypeSafe.system_one/2` documents per-request
-options. Unknown options are rejected.
+Set defaults once on the supervised client. Override them on an individual
+evaluation when a particular request needs different behavior.
+
+| What you want to change | Where to set it |
+| --- | --- |
+| API key, endpoint, TLS or client name | `TypeSafe.Client.start_link/1` |
+| Pool size, queue capacity, connection timeout or response size | `TypeSafe.Client.start_link/1` |
+| Model, overall timeout or retry policy | Client default or `TypeSafe.system_one/2` override |
+| State, questions, images or long context | `TypeSafe.system_one/2` |
+
+An override applies to one call. A retry override replaces the entire
+[client policy](errors-and-retries.md#default-policy). Both functions reject
+unknown options. For the first setup, follow [getting started](getting-started.md).
 
 ## Release runtime configuration
 
-Read secrets when your application starts, so building a release does not
-require the production key. For an application named `:my_app`, put this in
-`config/runtime.exs`:
+The [getting started guide](getting-started.md) reads the key at startup,
+so building a release does not require a production credential. To set
+defaults, replace the `config` call inside the `else` branch of
+`config/runtime.exs` with these settings. Keep the `:disabled` branch for tests.
 
 ```elixir
-import Config
-
 config :my_app, :typesafe,
   api_key: System.fetch_env!("TYPESAFE_API_KEY"),
   model: "jev-latest",
   timeout: 30_000
 ```
 
-Then build the child in `MyApp.Application.start/2`:
+The application's supervisor already passes these options to the named
+client. Set `TYPESAFE_API_KEY` where the release runs.
+The library only uses the options it receives.
 
-```elixir
-options = Application.fetch_env!(:my_app, :typesafe)
+## Rotate an API key
 
-children = [
-  {TypeSafe.Client, Keyword.put(options, :name, MyApp.TypeSafe)}
-]
+The supervisor keeps the options it received at startup. Restarting just
+the child reuses the original key. To pick up a replacement key with the
+configuration above, run `config/runtime.exs` again by starting a new VM.
 
-Supervisor.start_link(children, strategy: :one_for_one, name: MyApp.Supervisor)
-```
-
-Supply the environment variable on the machine running the release. The library
-does not interpret application environment or fetch secrets; these are choices
-made by the consuming application. A changed credential requires restarting the
-client with new options.
+- **In IEx**, exit, set the new key in the same shell and start `iex -S mix`
+  again. In standalone IEx, repeat the client setup in a fresh session.
+- **In a release**, update the deployment secret, then roll out fresh
+  instances. Verify the new key with `TypeSafe.list_models(MyApp.TypeSafe)`.
+  An `{:ok, models}` result confirms authentication. Drain old instances
+  before revoking the old key.
+- **If the VM must stay up**, use your application's supervision strategy
+  to replace the child specification with one containing the new key.
+  Allow in-flight calls to finish before replacing the client.
 
 ## Multiple clients
 
 Use separate clients for different keys or endpoint configurations. Both the
-registered name and supervisor child ID must be distinct:
+registered name and supervisor child ID must be distinct.
 
 ```elixir
 children = [
@@ -59,15 +71,59 @@ children = [
 ```
 
 Start these children under your application's supervisor. Unnamed clients can
-instead be addressed by PID. Clients must run on the calling node; remote-node
-references return `:unavailable` because deadlines use the local monotonic clock. There is no global default client.
+also be addressed by PID. Use a client on the same node as the caller.
+Remote references return `:unavailable` because deadlines use the local clock.
 
 ## Bound concurrent work
 
-Each client defaults to one reusable connection. Since 0.1.1, `:pool_size`
-can distribute work across multiple connections. HTTP/1 serializes requests per
-connection; HTTP/2 multiplexes them up to `:max_concurrency` and the peer's
-advertised stream limit per connection. There is no WebSocket transport.
+Use one [multi-question request](questions.md#submit-all-three-questions)
+when you have several questions about one ticket. For different tickets,
+reuse the same client across a limited number of tasks.
+
+```elixir
+questions = %{"refund" => TypeSafe.noul("Is a refund requested?")}
+tickets = ["Please refund the duplicate charge", "How do I update my address?"]
+
+results =
+  tickets
+  |> Task.async_stream(
+    fn message ->
+      TypeSafe.system_one(MyApp.TypeSafe,
+        state: message,
+        questions: questions,
+        timeout: 15_000
+      )
+    end,
+    max_concurrency: 4,
+    timeout: 20_000,
+    on_timeout: :kill_task
+  )
+  |> Enum.map(fn
+    {:ok, {:ok, response}} -> {:ok, response.answers["refund"].noul}
+    {:ok, {:error, error}} -> {:error, error.kind}
+    {:exit, :timeout} -> {:error, :task_timeout}
+  end)
+```
+
+The results follow the input order. The outer tuple describes the task.
+The inner tuple describes the API call. A completed task can still return
+an API error.
+
+The two timeouts have different jobs. The client has 15 seconds for the
+request. The task has 20 seconds for the whole function, including input
+encoding and scheduling. The default five-second task timeout could kill
+a caller while its request still has time left.
+
+### How many requests can run at once?
+
+Start with one connection. HTTP/1 runs one request at a time per connection.
+HTTP/2 can run several. The lower of the server's stream limit and the
+client's `:max_concurrency` sets the limit on each HTTP/2 connection.
+The `max_concurrency` option on `Task.async_stream/3` separately limits the
+number of tasks your application starts.
+
+To try a pool, change the existing child specification. Callers keep
+using `MyApp.TypeSafe`.
 
 ```elixir
 {TypeSafe.Client,
@@ -78,132 +134,34 @@ advertised stream limit per connection. There is no WebSocket transport.
  max_queue: 25}
 ```
 
-Use the same `TypeSafe.system_one(MyApp.TypeSafe, ...)` API. A pool size above one
-starts a supervisor with independent connection workers. Calls select workers
-round robin; a worker that rejects admission is skipped. Once accepted, a request
-stays with its worker, including retries. Work is not moved between queues, so
-variable request durations can produce uneven queueing. There is no global FIFO
-ordering. A crashed worker is restarted independently; its accepted requests
-return `:unavailable` and are not silently replayed.
+| Connection state | Active per worker | Maximum accepted across four workers |
+| --- | ---: | ---: |
+| Before negotiation or over HTTP/1 | 1 | 4 × (1 + 25) = 104 |
+| HTTP/2 with at least 10 streams available per connection | 10 | 4 × (10 + 25) = 140 |
 
-Each connection worker bounds outstanding requests by the current protocol capacity plus
-`:max_queue`; requests waiting to retry still consume a slot. Before protocol
-negotiation, capacity is conservatively one. If every worker rejects admission, a new
-call returns `{:error, %TypeSafe.Error{kind: :overloaded}}` without entering another queue.
+Each worker has its own queue. Calls take turns starting with different
+workers and skip any that are full. Once a worker accepts a request, it
+keeps it through retries. Waiting for a retry counts toward capacity.
+Requests can finish out of order. If a worker crashes, its supervisor
+restarts it and affected callers receive `:unavailable`.
 
-With the example above, a warmed HTTP/2 pool admits at most 140 requests
-(4 × (10 + 25)), provided each peer allows at least 10 streams. Before negotiation
-it admits at most 104 (4 × (1 + 25)). These are bounds on admitted work, not on
-the BEAM mailbox or caller allocations. Keep upstream task/Broadway concurrency
-bounded too. Increasing the queue increases waiting capacity, not throughput.
-See [performance](performance.md) before tuning these limits.
-
-For a list of independent input states, use bounded tasks:
-
-```elixir
-questions = %{"refund" => TypeSafe.noul("Is a refund requested?")}
-states = ["Please refund the duplicate charge", "How do I update my address?"]
-
-results =
-  states
-  |> Task.async_stream(
-    fn state ->
-      TypeSafe.system_one(MyApp.TypeSafe,
-        state: state,
-        questions: questions,
-        timeout: 15_000
-      )
-    end,
-    max_concurrency: 4,
-    timeout: 20_000,
-    on_timeout: :kill_task
-  )
-  |> Enum.to_list()
-```
-
-Successful task execution wraps the library result: entries are normally
-`{:ok, {:ok, response}}` or `{:ok, {:error, error}}`. A task killed by the outer
-timeout returns `{:exit, :timeout}`. Results preserve input order here. The outer
-task timeout is longer than the client's deadline and also covers local encoding
-and scheduling; the default five-second task timeout is often too short.
-
-## Hot upgrades from 0.1.1
-
-### Atomic upgrade under traffic
-
-Use `TypeSafe.Upgrade.atomic_load/2` when replacing the client, Mint, HPAX
-and Telemetry together. A direct `:code.atomic_load/1` can replace HPAX
-while a 0.1.1 worker is decoding HTTP/2 headers. The old callback can then
-pass its compression table to incompatible code and crash the worker.
-
-Run the upgrade from a separate release process on each node. Keep the
-TypeSafe application running, serialize upgrades and avoid starting, stopping
-or independently suspending clients during the swap. Requests can continue
-to arrive. Coordinate other applications that use Mint or HPAX separately.
-
-The 0.1.1 release predates the helper. Load the new `TypeSafe.Upgrade` module
-first, leaving all existing client and dependency modules in place. In this
-example, `modules` is the release loader's complete list of
-`{module, filename_as_charlist, beam_binary}` tuples from the new builds of
-`typesafe_ai`, `mint`, `hpax` and `telemetry`.
-
-```elixir
-{{TypeSafe.Upgrade, path, beam}, batch} = List.keytake(modules, TypeSafe.Upgrade, 0)
-{:module, TypeSafe.Upgrade} = :code.load_binary(TypeSafe.Upgrade, path, beam)
-:ok = TypeSafe.Upgrade.atomic_load(batch)
-```
-
-The helper prepares the batch, then waits for each registered worker to
-finish its current callback and pause. It loads the batch atomically, prompts
-each worker to check its connection and resumes the workers. Mailbox traffic
-waits during the pause and request deadlines keep running.
-
-The default wait for workers is 5,000 ms. Supply a different timeout as the
-second argument. A timeout, an already suspended worker or a detected change
-in the worker set aborts the swap. The helper returns `{:error, reason}` and
-releases workers it paused. Resolve the cause before retrying with `batch`.
-
-### Staged upgrade
-
-Load TypeSafe first and let callbacks running the old client code finish
-before replacing Mint or HPAX. Once the new client is running, workers can
-continue accepting requests while dependencies change, even without a
-`code_change/3` callback. If upgrading dependencies separately, load HPAX
-1.1.1 before Mint 1.12.1. Mint 1.12 requires HPAX 1.1 or later in the 1.x series.
-
-### Connections and requests
-
-A single client and every pool worker keep their PIDs. The first call through
-the new client registers a separate route with the worker's endpoint settings.
-Callers still resolving a client name in 0.1.1 can finish using the original
-route. Both routes share the same round-robin counter for a pool.
-
-Compatible connections stay open. If the connection layout changes during
-submission, upload or response decoding, the worker closes the affected
-socket and reconnects as needed.
-
-- Requests still in the queue and scheduled retries retain their original
-  bytes, deadlines and retry policy.
-- A request handed to Mint may already have reached the service, even if
-  Mint has yet to return a stream reference. The client returns a
-  `:transport` error for interrupted requests and never replays them, even
-  with `retry_transport: true`.
-
-To avoid interrupting requests, pause new submissions and let outstanding
-calls finish before replacing the dependencies.
+When every worker is full, the client returns `:overloaded`. Increasing
+`:max_queue` lets more calls wait. It cannot speed up the service. Limit
+callers too, since a worker's queue limit excludes caller memory and its
+process mailbox. See [performance and capacity](performance.md) for tuning.
 
 ## Deadlines and cancellation
 
 The request deadline starts after input validation and JSON encoding. It covers
 queueing, connection setup, upload, response collection, and retry waits. A
-per-request `:timeout` replaces the client's default; `:connect_timeout` bounds
+per-request `:timeout` replaces the client's default. `:connect_timeout` bounds
 connection establishment separately. Socket sends have a one-second upper
 timeout, so a blocked send or scheduling delay can postpone delivery of the
 timeout result.
 
 When a caller exits, its pending request is cancelled and its slot is released.
-HTTP/1 cancellation closes the connection; HTTP/2 cancellation resets that
-stream. Cancellation cannot guarantee that the service has not already evaluated
+HTTP/1 cancellation closes the connection. HTTP/2 cancellation resets the
+affected stream. Cancellation cannot guarantee that the service has not already evaluated
 the request. Subsequent calls reconnect as necessary.
 
 Responses are buffered, with a default limit of 8 MiB per response. A body above
@@ -213,7 +171,7 @@ streaming response API.
 ## TLS and endpoints
 
 HTTPS verifies certificates and hostnames using OTP's system CA store. To use a
-custom CA bundle, pass a PEM path through the client's restricted TLS options:
+custom CA bundle, supply the path to its PEM file when you start the client.
 
 ```elixir
 {TypeSafe.Client,
@@ -227,8 +185,8 @@ The API does not expose an option to disable verification. If you supply a CA
 bundle, it replaces the default store for that client.
 
 `:base_url` defaults to `https://api.typesafe.ai`. An optional path prefix is
-preserved before `/v1/systemone` and `/v1/models`. Credentials, queries, and fragments in the URL
-are rejected. Plain HTTP is supported for local fixtures or explicitly configured
+preserved before `/v1/systemone` and `/v1/models`. The client rejects URLs
+containing credentials, queries or fragments. Plain HTTP is supported for local fixtures or explicitly configured
 endpoints. Authentication is always supplied through the client's `:api_key`.
 
 The client checks the encoded request size against 32 MiB on `api.typesafe.ai`
@@ -241,3 +199,21 @@ start the client with `base_url: "https://api.us.typesafe.ai"`. TypeSafe
 lists this endpoint at 1.1× the model rate. The default endpoint uses
 automatic routing. Model selection is independent of region. See
 [models and images](models-and-images.md) for version pins and discovery.
+
+## Hot upgrades from 0.1.1
+
+See the [hot upgrade guide](hot-upgrades.md) for replacing the client and
+its dependencies while requests are running.
+
+### Atomic upgrade under traffic
+
+Follow the [atomic loading procedure](hot-upgrades.md#atomic-upgrade-under-traffic).
+
+### Staged upgrade
+
+Follow the [module loading order](hot-upgrades.md#staged-upgrade).
+
+### Connections and requests
+
+Check [which requests can be interrupted](hot-upgrades.md#connections-and-requests)
+before scheduling the upgrade.
