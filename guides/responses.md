@@ -1,13 +1,16 @@
 # Understanding responses
 
 `TypeSafe.system_one/2` returns `{:ok, response}` or `{:error, error}`.
-If you ran the README example, type `result` in the same IEx session to
-inspect the original return value without sending another request.
+In the quick start and question guide, `result` holds the most recent
+return value. Type `result` in the same IEx session to inspect it without
+sending another request.
 
 ## Read the whole result
 
 Here is one actual result for the duplicate charge in the README. You can
-also paste it into IEx as sample data without making a request.
+also paste it into IEx as sample data after
+[installing the library](testing.md#try-a-question-in-iex). This replaces
+the value of `result` in your session without making a request.
 
 ```elixir
 result =

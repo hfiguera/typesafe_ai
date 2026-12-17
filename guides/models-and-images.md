@@ -5,11 +5,22 @@ Use the default `jev-latest` for your first request. If you need the same
 version across runs, choose an exact model ID. If you need to locate an
 object, choose a version that supports Box.
 
-These examples use the [supervised client](getting-started.md).
+## Before you start
+
+Use the client named `MyApp.TypeSafe` from [standalone IEx](getting-started.md#standalone-setup)
+or [your Mix application](getting-started.md#4-run-it).
 Each call to `TypeSafe.system_one/2` sends the supplied input to TypeSafe AI
 and may incur a charge. Use files you have permission to share.
 
 ## Choose a model
+
+| If you want to… | Use | Why |
+| --- | --- | --- |
+| Try the service and follow stable updates | Omit `:model` | The client uses `jev-latest`. |
+| Keep behavior tied to a tested release | Pin an ID such as `"jev-1.14.0"` | You control when to change versions and recheck thresholds. |
+| Evaluate an upcoming release | Set `model: "jev-preview"` on a trial call | You can compare it with the default without changing other calls. |
+
+### Features by version
 
 | Public ID | Choice, Score, Noul | Images and long context | Box |
 | --- | --- | --- | --- |
@@ -83,8 +94,12 @@ own limits for text-only requests.
 
 ## Send images
 
-Suppose you have a file called `shelf.jpg` in your working directory.
-To ask about it, give the image a reference and use it in two places.
+[Download the sample PNG](assets/red-square.png) and save it as
+`red-square.png` in your working directory. It shows a red square in the
+center of a 320 × 320 white canvas. In IEx, `File.cwd!()` tells you where
+to save the file. Check that `File.exists?("red-square.png")` returns `true`.
+
+Give the image a reference and use it in two places.
 
 1. Put the reference in the state where you want the model to see the image.
 2. Use the same reference as a key in `:assets`. Its value is the image
@@ -96,13 +111,20 @@ needs access to your local path.
 ```elixir
 ref = Base.url_encode64(:crypto.strong_rand_bytes(18))
 
-TypeSafe.system_one(MyApp.TypeSafe,
-  model: "jev-1.13.0",
-  state: %{photo: ref},
-  assets: %{ref => TypeSafe.image(File.read!("shelf.jpg"), :jpeg)},
-  questions: %{"mug" => TypeSafe.noul("Is there a mug on the shelf?")}
-)
+case TypeSafe.system_one(MyApp.TypeSafe,
+       model: "jev-1.13.0",
+       state: %{photo: ref},
+       assets: %{ref => TypeSafe.image(File.read!("red-square.png"), :png)},
+       questions: %{"present" => TypeSafe.noul("Is there a red square?")}
+     ) do
+  {:ok, response} -> response.answers["present"].noul
+  {:error, error} -> {:error, error.kind, error.status}
+end
 ```
+
+A number close to 1 means the model sees the square.
+To use your own JPEG, pass `TypeSafe.image(File.read!("photo.jpg"), :jpeg)`
+and adjust the question.
 
 The client sends multipart data by default and adds the
 `TypeSafe-Danger-Zone-Images: true` header when you supply assets. To send
@@ -126,8 +148,8 @@ combine images with `long_context: true`.
 
 ### Locate a target with Box
 
-For a still PNG called `shelf.png`, ask whether a red mug is present and
-where it is. The example uses the coordinates only if the first answer
+Use the [same PNG](#send-images) to ask whether the square is present
+and where it is. The example uses the coordinates only if the first answer
 meets an illustrative threshold.
 
 ```elixir
@@ -137,10 +159,10 @@ ref = Base.url_encode64(:crypto.strong_rand_bytes(18))
   TypeSafe.system_one(MyApp.TypeSafe,
     model: "jev-1.16.0",
     state: %{photo: ref},
-    assets: %{ref => TypeSafe.image(File.read!("shelf.png"), :png)},
+    assets: %{ref => TypeSafe.image(File.read!("red-square.png"), :png)},
     questions: %{
-      "present" => TypeSafe.noul("Is a red mug visible?"),
-      "location" => TypeSafe.box("Locate the red mug.")
+      "present" => TypeSafe.noul("Is a red square visible?"),
+      "location" => TypeSafe.box("Locate the red square.")
     }
   )
 
@@ -152,6 +174,10 @@ else
   :needs_review
 end
 ```
+
+The sample square starts 80 pixels from the left and top and ends at
+240 pixels on both axes. Its exact edges are `0.25` and `0.75`. The model
+estimates the location, so its numbers can differ slightly.
 
 A [Box](https://docs.typesafe.ai/primitives/box) always returns one rectangle,
 even when the target is absent. Use the companion Noul to decide whether

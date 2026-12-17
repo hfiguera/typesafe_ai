@@ -11,9 +11,13 @@ probability that the customer wants a refund.
 | The probability of yes | `TypeSafe.noul/1` or `TypeSafe.noul/2` | `.noul` |
 | A rectangle in an image | `TypeSafe.box/1` | `.box` |
 
-Building questions is local. Only the call to `TypeSafe.system_one/2` sends
-them to the service. The examples below build three questions, then submit
-them together using the [supervised client](getting-started.md).
+## Before you start
+
+Use the client named `MyApp.TypeSafe` from [standalone IEx](getting-started.md#standalone-setup)
+or [your Mix application](getting-started.md#4-run-it).
+If you came from the offline guide, start the client before continuing.
+Run the next three examples in order in the same session. They build
+questions locally. Only the final call to `TypeSafe.system_one/2` sends them.
 
 ## Choose a team with Choice
 
@@ -75,8 +79,9 @@ compare the value with a threshold before using it in an `if`.
 
 ## Submit all three questions
 
-The state can be a string, map or list. You can pass existing structured
-data directly. This call uses service quota and may be billable.
+First define `team`, `urgency` and `refund` in the [preceding examples](#choose-a-team-with-choice).
+The state can be a string, map or list. This call uses service quota
+and may be billable.
 
 ```elixir
 result = TypeSafe.system_one(MyApp.TypeSafe,
@@ -111,9 +116,8 @@ always returns a rectangle, even when the item is absent. Check the Noul
 answer first. See the [complete image example](models-and-images.md#locate-a-target-with-box)
 for the upload and both questions.
 
-For a 640 × 480 image, a left edge of `0.25` is 160 pixels from the left.
-A top edge of `0.25` is 120 pixels from the top. Multiply horizontal edges
-by width and vertical edges by height.
+For the 320 × 320 sample image, a left edge of `0.25` is 80 pixels from
+the left. Multiply horizontal edges by width and vertical edges by height.
 
 ## Supply structured input
 

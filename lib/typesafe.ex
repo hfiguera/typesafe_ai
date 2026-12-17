@@ -3,14 +3,16 @@ defmodule TypeSafe do
   Ask questions about text, structured data or images using TypeSafe AI.
 
   Start a `TypeSafe.Client` once, then reuse it for calls to `system_one/2`.
-  The [getting started guide](guides/getting-started.md) shows how to add
-  a client named `MyApp.TypeSafe` to your application.
+  These examples use `MyApp.TypeSafe`. Start it in
+  [standalone IEx](guides/getting-started.md#standalone-setup) or
+  [your application](guides/getting-started.md#4-run-it).
 
   ## From a message to an answer
 
   A request has two parts. The **state** is the data you want the model to
   read. The **questions** map tells it what to decide. You choose a string
   ID for each question and use that same ID to retrieve its answer.
+  This example asks a yes/no question (Noul) and may incur a charge.
 
   ```elixir
   result = TypeSafe.system_one(MyApp.TypeSafe,
@@ -129,7 +131,7 @@ defmodule TypeSafe do
   `TypeSafe.Answer.Box`. Ask a separate Noul to check for presence, as a Box
   always returns a rectangle even if the target is absent.
 
-      iex> TypeSafe.box("Locate the red mug").type
+      iex> TypeSafe.box("Locate the red square").type
       :box
   """
   @doc group: "Question helpers"
@@ -140,8 +142,8 @@ defmodule TypeSafe do
   Wraps raw PNG or JPEG file bytes for the `:assets` option.
 
   Supply a format of `:png`, `:jpg` or `:jpeg`. Validation occurs on submission.
-  For example, use `TypeSafe.image(File.read!("mug.png"), :png)`. See the
-  [model and image guide](guides/models-and-images.md) for upload examples.
+  For example, use `TypeSafe.image(File.read!("red-square.png"), :png)`. See the
+  [sample image and upload example](guides/models-and-images.md#send-images).
   """
   @doc group: "Image inputs"
   @spec image(binary(), Image.format()) :: Image.t()

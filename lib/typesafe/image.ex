@@ -2,12 +2,13 @@ defmodule TypeSafe.Image do
   @moduledoc """
   A still PNG or JPEG file in memory, built with `TypeSafe.image/2`.
 
-  Read the file as bytes and give it a reference. Use the reference both
+  Save the [sample PNG](guides/models-and-images.md#send-images) in your working
+  directory as `red-square.png`. Read the file as bytes and give it a reference. Use the reference both
   in the state and as a key in `:assets` when calling `TypeSafe.system_one/2`.
 
   ```elixir
   ref = Base.url_encode64(:crypto.strong_rand_bytes(18))
-  photo = TypeSafe.image(File.read!("shelf.jpg"), :jpeg)
+  photo = TypeSafe.image(File.read!("red-square.png"), :png)
   state = %{photo: ref}
   assets = %{ref => photo}
   ```

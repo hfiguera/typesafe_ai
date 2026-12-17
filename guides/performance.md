@@ -23,6 +23,8 @@ request rate you expect. An average of 300 ms can hide a slow group of
 requests that misses that target. Count failures alongside latency so
 rejecting more requests cannot make a change look faster.
 
+Use the client named `MyApp.TypeSafe` from [standalone IEx](getting-started.md#standalone-setup)
+or [your Mix application](getting-started.md#4-run-it).
 Time the entire call in the caller to include validation and encoding.
 This example makes a live request, which may incur a charge.
 

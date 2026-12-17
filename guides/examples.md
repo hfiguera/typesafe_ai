@@ -14,7 +14,8 @@ contain the full workflow and metric definitions.
 
 ## Run an interactive ticket
 
-Set `TYPESAFE_API_KEY` in your environment. The interactive commands send
+Use the [key setup command](getting-started.md#4-run-it) to set
+`TYPESAFE_API_KEY` in your shell. The interactive commands send
 ticket text to TypeSafe AI and may incur charges. To try the app offline,
 skip to [local tests](#validate-locally-without-credentials).
 
