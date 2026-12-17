@@ -7,9 +7,11 @@ defmodule TypeSafe.Answer.Choice do
   * `:confidence` is a number from 0 to 1 supplied by the service and derived
     from the distribution. It is distinct from the selected label's probability.
 
-  Use labeled tickets to decide which results to send for human review.
-  For a question named `"team"`, read the probability of the chosen label
-  from the distribution. See [probability and confidence](guides/responses.md#probability-and-confidence).
+  See [probability and confidence](guides/responses.md#probability-and-confidence)
+  for an example of deciding when to ask for human review.
+
+  In IEx, first bind `response` using the [sample result](guides/responses.md#read-the-whole-result).
+  Then look up the probability of the chosen team.
 
   ```elixir
   %TypeSafe.Answer.Choice{choice: team, probabilities: probabilities} =
@@ -41,8 +43,8 @@ defmodule TypeSafe.Answer.Score do
 
   For levels `["Routine", "Today", "Immediately"]`, a score of `1.4` is between
   the second and third levels. Read the probability of the middle level
-  with `answer.probabilities["1"]`. See the [worked example](guides/questions.md#rank-urgency-with-score)
-  for the calculation.
+  with `urgency_answer.probabilities["1"]`. See the [score calculation](guides/questions.md#rank-urgency-with-score)
+  and [how to bind the answer](guides/questions.md#inspect-the-answers-in-iex).
   """
   @typedoc "A score, string-indexed probabilities and legend, and confidence."
   @type t :: %__MODULE__{
@@ -62,6 +64,8 @@ defmodule TypeSafe.Answer.Noul do
   The `:noul` field ranges from 0 to 1. There is no separate confidence
   field. Compare the value with a threshold before acting on it. Even
   `0.0` is truthy in Elixir.
+
+  In IEx, first bind `response` using the [sample result](guides/responses.md#read-the-whole-result).
 
   ```elixir
   %TypeSafe.Answer.Noul{noul: probability} = response.answers["refund"]

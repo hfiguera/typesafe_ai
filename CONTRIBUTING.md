@@ -26,6 +26,13 @@ are offline, using local TCP/TLS and HTTP/2 fixtures. CI tests the minimum
 runtime on Linux and the development runtime on
 Linux and macOS. Quality checks run on the development runtime.
 
+To check documentation changes, run
+`mix test test/guide_examples_test.exs test/guide_application_test.exs`.
+These tests run the examples directly from the guides. They create a temporary
+supervised Mix application using this checkout and its fetched dependencies,
+run the inbox tests and check the request log against a local server.
+No API key is needed.
+
 ## Try your changes in another application
 
 For an application next to this checkout, use `{:typesafe_ai, path: "../typesafe_ai"}`

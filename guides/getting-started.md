@@ -138,6 +138,13 @@ that answered, which can change as the alias moves. Probabilities can vary.
 {:ok, %{team: "billing", refund_probability: 0.99, model: "jev-1.14.0"}}
 ```
 
+`MyApp.Inbox.classify/1` returns a summary for your application. It keeps
+the team, refund probability and model. To see token usage or the full
+probability distribution, use `response.usage` or
+`response.answers["team"].probabilities` inside the success branch of
+`classify/1`. You can also [explore a complete response](responses.md#read-the-whole-result)
+without sending another ticket.
+
 Use the team to route the ticket. A high refund probability tells you what
 the customer wants. It says nothing about whether they qualify for a refund.
 Keep eligibility checks and any action that transfers money in your application.

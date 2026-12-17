@@ -7,10 +7,13 @@ sending another request.
 
 ## Read the whole result
 
-Here is one actual result for the duplicate charge in the README. You can
-also paste it into IEx as sample data after
-[installing the library](testing.md#try-a-question-in-iex). This replaces
-the value of `result` in your session without making a request.
+This sample comes from a real evaluation of the duplicate charge in the
+README. After [installing the library](testing.md#try-a-question-in-iex),
+paste the whole block into IEx to explore it without another request.
+It sets both `result` and `response`, replacing any earlier values.
+
+If you want to keep your own live result, skip to
+[handling a live result](#handle-a-live-result).
 
 ```elixir
 result =
@@ -27,7 +30,25 @@ result =
      },
      usage: %{input_tokens: 338, output_tokens: 47}
    }}
+
+{:ok, response} = result
 ```
+
+The sample is a known success, so the last line safely extracts the
+`TypeSafe.Response` struct. Try these expressions one at a time in IEx.
+
+```elixir
+response.model
+response.usage.input_tokens
+response.answers["team"].choice
+response.answers["refund"].noul
+```
+
+You should see `"jev-1.14.0"`, `338`, `"billing"` and `0.99` in that order.
+The examples in `TypeSafe.Response`, `TypeSafe.Answer.Choice` and
+`TypeSafe.Answer.Noul` use this same `response`.
+
+## Handle a live result
 
 Use the **string ID** from the original question to look up the answer.
 Then use dot notation to access fields on the answer struct. For example,
@@ -35,14 +56,19 @@ Then use dot notation to access fields on the answer struct. For example,
 
 ```elixir
 case result do
-  {:ok, response} ->
-    team = response.answers["team"]
-    {team.choice, team.probabilities[team.choice], response.answers["refund"].noul}
+  {:ok, current} ->
+    team = current.answers["team"]
+    {team.choice, team.probabilities[team.choice], current.answers["refund"].noul}
 
   {:error, error} ->
     {:error, error.kind, error.status}
 end
 ```
+
+Keep reads of `current` inside the success branch. In IEx, a variable
+bound inside `case` only exists there. An older `response` in your session
+still refers to the earlier request. To inspect usage for this call, for
+example, read `current.usage` inside that branch.
 
 The sample gives `{"billing", 1.0, 0.99}`. The first number belongs to
 the billing label. The second answers a different question, whether
@@ -66,6 +92,8 @@ teams and count both the incorrect routes and the tickets sent for review.
 Repeat the check after changing the model or the options.
 
 ## Check model and usage
+
+For the [sample response](#read-the-whole-result) above, inspect these fields.
 
 - `response.model` records the version that answered. The example requested
   the default alias `jev-latest`. [Aliases can move](models-and-images.md#choose-a-model).

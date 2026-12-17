@@ -159,8 +159,10 @@ defmodule TypeSafe do
   omit usable versioned IDs. Evaluations never require a discovery call.
 
   ```elixir
-  {:ok, models} = TypeSafe.list_models(MyApp.TypeSafe)
-  Enum.map(models, & &1.name)
+  case TypeSafe.list_models(MyApp.TypeSafe) do
+    {:ok, models} -> Enum.map(models, & &1.name)
+    {:error, error} -> {:error, error.kind, error.status}
+  end
   ```
   """
   @doc group: "Evaluation"

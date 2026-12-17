@@ -2,8 +2,8 @@ defmodule TypeSafe.Response do
   @moduledoc """
   The successful result of `TypeSafe.system_one/2`.
 
-  See a [complete response](guides/responses.md) with answers, probabilities,
-  confidence and token usage.
+  To try these examples in IEx, paste the [sample result](guides/responses.md#read-the-whole-result)
+  first. It binds `response` to a complete `TypeSafe.Response` struct.
 
   ## Read an answer by its question ID
 
