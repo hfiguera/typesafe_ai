@@ -123,6 +123,9 @@ stays hidden. Keep the key out of source control.
 printf 'TypeSafe API key ' && read -rs TYPESAFE_API_KEY && export TYPESAFE_API_KEY
 ```
 
+If you pressed Enter without pasting a key, run the command again.
+You can [check the key without printing it](#check-the-key-without-printing-it).
+
 From the project directory in that shell, start `iex -S mix`. Your application
 starts the named client automatically. The following call sends the ticket
 to TypeSafe AI and may incur a charge.
@@ -179,12 +182,53 @@ Mix application for examples that call `MyApp.Inbox.classify/1`.
 | What you see | What to check |
 | --- | --- |
 | `{:error, {:already_started, pid}}` | Reuse the existing client. If you changed the key, restart IEx from the updated shell. |
-| `System.EnvError` during startup | Set `TYPESAFE_API_KEY` before launching IEx, then restart it. |
+| `System.EnvError` for `TYPESAFE_API_KEY` | The variable is missing. [Set it in your shell](#4-run-it) and [restart](#restart-after-changing-the-key). |
+| `MatchError` in standalone IEx or `failed to start child: TypeSafe.Client` in Mix, with `kind: :configuration` | An empty key can cause this before any request is sent. [Check the key](#check-the-key-without-printing-it) first, then check the other [client options](configuration.md). |
 | `%TypeSafe.Error{kind: :unavailable}` | Check that `Process.whereis(MyApp.TypeSafe)` returns a PID on this node. |
-| `%TypeSafe.Error{kind: :http, status: 401}` | Set the correct key in the shell, then restart `iex -S mix`. See [key rotation](configuration.md#rotate-an-api-key). |
+| `{:error, :http, 401}` or `%TypeSafe.Error{kind: :http, status: 401}` | The service rejected the credentials. [Restart with the correct key](#restart-after-changing-the-key). |
 | `%TypeSafe.Error{kind: :validation}` | Use nonempty string question IDs and JSON-compatible input. |
 
 For other failures, see [errors and retries](errors-and-retries.md).
+
+### Check the key without printing it
+
+Run this in the Bash or Zsh shell you use to launch IEx. It checks what
+a new Elixir process receives, without contacting TypeSafe AI.
+
+```sh
+elixir -e '
+case System.get_env("TYPESAFE_API_KEY") do
+  nil -> IO.puts("Key is missing")
+  "" -> IO.puts("Key is empty")
+  _ -> IO.puts("Key is set")
+end'
+```
+
+`Key is set` means the variable has a value. Only an authenticated
+request can confirm that the service accepts it.
+
+### Restart after changing the key
+
+Exit IEx if it is running. Use the [shell command in step 4](#4-run-it)
+to enter the correct key, then choose **one** of these paths in that shell.
+
+- **Standalone IEx** — Run `iex` outside a Mix project and repeat the
+  [standalone setup](#standalone-setup), including `Mix.install/1`.
+- **Mix application** — Run `iex -S mix` in the directory containing
+  `mix.exs`. The application starts the client for you.
+
+In either session, check authentication without sending a ticket.
+
+```elixir
+TypeSafe.list_models(MyApp.TypeSafe)
+```
+
+`{:ok, models}` confirms that the service accepted the key. If you still
+get a 401, check which [API key](https://console.typesafe.ai/keys) you
+entered. For a deployed application, see [key rotation](configuration.md#rotate-an-api-key).
+
+## Next steps
+
 To build on this example, [inspect a complete response](responses.md),
 [add an urgency score](questions.md#rank-urgency-with-score),
 [send a photo](models-and-images.md#send-images), or

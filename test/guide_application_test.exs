@@ -3,6 +3,22 @@ defmodule TypeSafe.GuideApplicationTest do
 
   alias TypeSafe.{Guide, TestServer}
 
+  test "the shell check distinguishes missing, empty and exported keys without printing them" do
+    [check] =
+      File.read!("guides/getting-started.md")
+      |> Guide.blocks("sh")
+      |> Enum.filter(&String.starts_with?(&1, "elixir -e"))
+
+    for {key, expected} <- [
+          {nil, "Key is missing"},
+          {"", "Key is empty"},
+          {"private-test-value", "Key is set"}
+        ] do
+      assert {output, 0} = run(File.cwd!(), "sh", ["-c", check], "dev", key)
+      assert String.trim(output) == expected
+    end
+  end
+
   @tag :tmp_dir
   @tag timeout: 120_000
   test "the supervised inbox, telemetry and offline tests work together", %{tmp_dir: tmp} do
@@ -28,7 +44,8 @@ defmodule TypeSafe.GuideApplicationTest do
 
     mix(app, ["test", "test/inbox_test.exs"])
     check_request(app)
-    check_iex(app, ["-S", "mix"], Guide.example("getting-started", "MyApp.Inbox.classify"))
+
+    check_sessions(app, "Mix application", "")
   end
 
   @tag :tmp_dir
@@ -37,6 +54,7 @@ defmodule TypeSafe.GuideApplicationTest do
   } do
     server = start_supervised!({TestServer, handler: &Guide.handle_ticket/1})
     [setup, _request] = Guide.blocks(File.read!("README.md"))
+    assert setup == Guide.example("getting-started", "Mix.install")
     [_, start] = String.split(setup, "\n\n", parts: 2)
 
     # Load the compiled checkout instead of fetching packages with Mix.install/1.
@@ -45,19 +63,74 @@ defmodule TypeSafe.GuideApplicationTest do
     start =
       String.replace(start, "api_key:", "base_url: #{inspect(TestServer.url(server))}, api_key:")
 
-    check_iex(tmp, ["-pa", Path.join(Mix.Project.build_path(), "lib/*/ebin")], """
+    check_sessions(tmp, "Standalone IEx", """
     {:ok, _} = Application.ensure_all_started(:typesafe_ai)
     #{start}
     """)
   end
 
-  defp check_iex(dir, args, setup) do
+  defp check_sessions(dir, mode, setup) do
+    # Use the restart command from the matching bullet, including its Mix flags.
+    guide = File.read!("guides/getting-started.md")
+    [_, restart] = String.split(guide, "### Restart after changing the key")
+    [_, command] = Regex.run(~r/\*\*#{mode}\*\*[^`]*`([^`]+)`/, restart)
+    ["iex" | flags] = OptionParser.split(command)
+
     [_setup, quick_start] = Guide.blocks(File.read!("README.md"))
+
+    {args, request, rejected, accepted} =
+      case mode do
+        "Standalone IEx" ->
+          path = Path.join(Mix.Project.build_path(), "lib/*/ebin")
+          {["-pa", path | flags], quick_start, "{:error, :http, 401}", ~s|{"billing", 0.99}|}
+
+        "Mix application" ->
+          inbox = Guide.example("getting-started", "MyApp.Inbox.classify")
+
+          {flags, inbox, "{:error, %TypeSafe.Error{kind: :http, status: 401}}",
+           ~s|{:ok, %{team: "billing"}}|}
+      end
+
+    {missing, _} = iex(dir, args, [setup], nil)
+    assert missing =~ "System.EnvError"
+    assert missing =~ "TYPESAFE_API_KEY"
+
+    {empty, status} = iex(dir, args, [setup], "")
+    assert empty =~ ":configuration", empty
+
+    if mode == "Standalone IEx" do
+      assert empty =~ "MatchError"
+    else
+      assert status != 0
+      assert empty =~ "failed to start child: TypeSafe.Client"
+    end
+
+    lookup = Guide.example("getting-started", "TypeSafe.list_models")
+
+    check_iex(dir, args, "rejected-fixture", [
+      setup,
+      request,
+      "#{rejected} = v()",
+      lookup,
+      "{:error, %TypeSafe.Error{kind: :http, status: 401}} = v()"
+    ])
+
+    # Start a fresh VM with the replacement key, then continue across the guides.
+    check_iex(dir, args, "fixture", [
+      setup,
+      lookup,
+      "{:ok, [%TypeSafe.Model{}]} = v()",
+      request,
+      "#{accepted} = v()"
+      | guide_commands(quick_start)
+    ])
+  end
+
+  defp guide_commands(quick_start) do
     [team, urgency, refund, submit, details, _structured] = Guide.examples("questions")
     [simulate_error, _handle_error] = Guide.module_examples(TypeSafe.Error)
 
-    commands = [
-      setup,
+    [
       Guide.module_example(TypeSafe.Answer.Score),
       ~s|{"Today", 0.4} = v()|,
       quick_start,
@@ -84,21 +157,26 @@ defmodule TypeSafe.GuideApplicationTest do
       details,
       "%{team_probability: 0.8, middle_probability: 0.4} = v()",
       Guide.example("configuration", "questions ="),
-      "[ok: 0.99, ok: 0.01] = results",
-      ~s|IO.puts("Guide session complete")|,
-      "System.halt(0)"
+      "[ok: 0.99, ok: 0.01] = results"
     ]
+  end
 
-    # IEx parses stdin one line at a time. v() must follow the example without a blank line.
-    input = Enum.map_join(commands, "\n", &String.trim/1)
-    file = Path.join(dir, "guide.iex")
-    File.write!(file, input <> "\n")
-    on_exit(fn -> File.rm(file) end)
-    command = ~S(exec iex --dot-iex /dev/null "$@" < guide.iex)
-    log = run(dir, "sh", ["-c", command, "iex" | args], "dev")
+  defp check_iex(dir, args, key, commands) do
+    {log, status} = iex(dir, args, commands, key)
+    assert status == 0, log
     # IEx continues reading after exceptions and can still exit successfully.
     refute log =~ "** (", log
     assert log =~ "Guide session complete", log
+  end
+
+  defp iex(dir, args, commands, key) do
+    # IEx parses stdin one line at a time. v() must follow the example without a blank line.
+    input = Enum.map_join(commands, "\n", &String.trim/1)
+    file = Path.join(dir, "guide.iex")
+    File.write!(file, input <> "\nIO.puts(\"Guide session complete\")\nSystem.halt(0)\n")
+    on_exit(:remove_input, fn -> File.rm(file) end)
+    command = ~S(exec iex --dot-iex /dev/null "$@" < guide.iex)
+    run(dir, "sh", ["-c", command, "iex" | args], "dev", key)
   end
 
   defp configure(app, url) do
@@ -187,21 +265,26 @@ defmodule TypeSafe.GuideApplicationTest do
   end
 
   defp mix(dir, args, env \\ "test") do
-    run(dir, "mix", args, env)
+    {output, status} = run(dir, "mix", args, env, if(env == "dev", do: "fixture"))
+    assert status == 0, output
+    output
   end
 
-  defp run(dir, executable, args, env) do
+  # System.cmd/3 can unset an empty environment value. Set it in the child instead.
+  defp run(dir, executable, args, env, "") do
+    run(dir, "env", ["TYPESAFE_API_KEY=", executable | args], env, nil)
+  end
+
+  defp run(dir, executable, args, env, key) do
     vars = [
       {"MIX_ENV", env},
       {"MIX_DEPS_PATH", Mix.Project.deps_path()},
       {"MIX_BUILD_ROOT", nil},
       {"MIX_BUILD_PATH", nil},
       {"HEX_OFFLINE", "1"},
-      {"TYPESAFE_API_KEY", if(env == "dev", do: "fixture")}
+      {"TYPESAFE_API_KEY", key}
     ]
 
-    {output, status} = System.cmd(executable, args, cd: dir, env: vars, stderr_to_stdout: true)
-    assert status == 0, output
-    output
+    System.cmd(executable, args, cd: dir, env: vars, stderr_to_stdout: true)
   end
 end
