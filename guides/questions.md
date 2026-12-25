@@ -108,26 +108,33 @@ and `refund` variables still hold the questions.
 ### Inspect the answers in IEx
 
 Run this block with the same `result` to see how close the decision was.
-It makes no new request. Use the result from the three-question example
-above because the quick start has no urgency question.
+It makes no new request. It looks for a Choice named `"team"` and a Score
+named `"urgency"`. If either is missing or has a different type, it lists
+the question IDs you received.
 
 ```elixir
 case result do
   {:ok, %{answers: answers}} ->
-    team_answer = answers["team"]
-    urgency_answer = answers["urgency"]
+    case {answers["team"], answers["urgency"]} do
+      {%TypeSafe.Answer.Choice{} = team_answer, %TypeSafe.Answer.Score{} = urgency_answer} ->
+        %{
+          team_probability: team_answer.probabilities[team_answer.choice],
+          team_confidence: team_answer.confidence,
+          middle_level: urgency_answer.legend["1"],
+          middle_probability: urgency_answer.probabilities["1"]
+        }
 
-    %{
-      team_probability: team_answer.probabilities[team_answer.choice],
-      team_confidence: team_answer.confidence,
-      middle_level: urgency_answer.legend["1"],
-      middle_probability: urgency_answer.probabilities["1"]
-    }
+      _ ->
+        {:available_questions, Enum.sort(Map.keys(answers))}
+    end
 
   {:error, error} ->
     {:error, error.kind, error.status}
 end
 ```
+
+With the quick start's `result`, expect `{:available_questions, ["refund", "team"]}`.
+To include urgency, [submit all three questions](#submit-all-three-questions).
 
 The legend and probability maps use string keys. For the scale above,
 `"1"` refers to the second level, “Needs a reply today”. [Compare

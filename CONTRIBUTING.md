@@ -28,10 +28,11 @@ Linux and macOS. Quality checks run on the development runtime.
 
 To check documentation changes, run
 `mix test test/guide_examples_test.exs test/guide_application_test.exs`.
-These tests run the examples directly from the guides. They create a temporary
-supervised Mix application using this checkout and its fetched dependencies,
-run the inbox tests and check the request log against a local server.
-No API key is needed.
+These tests feed the guide and API reference examples to standalone IEx and
+`iex -S mix` one line at a time. Each session keeps its bindings as it moves
+between guides. The tests also create a temporary supervised Mix application
+using this checkout and its fetched dependencies, run the inbox tests and
+check the request log against a local server. No API key is needed.
 
 ## Try your changes in another application
 

@@ -14,10 +14,10 @@ defmodule TypeSafe.Answer.Choice do
   Then look up the probability of the chosen team.
 
   ```elixir
-  %TypeSafe.Answer.Choice{choice: team, probabilities: probabilities} =
+  %TypeSafe.Answer.Choice{choice: selected_team, probabilities: probabilities} =
     response.answers["team"]
 
-  selected_probability = Map.fetch!(probabilities, team)
+  selected_probability = Map.fetch!(probabilities, selected_team)
   ```
   """
   @typedoc "A string label and its complete probability distribution and confidence."
@@ -41,10 +41,24 @@ defmodule TypeSafe.Answer.Score do
   * `:confidence` is a number from 0 to 1 derived by the service from the
     distribution, not an application-specific accuracy measurement.
 
-  For levels `["Routine", "Today", "Immediately"]`, a score of `1.4` is between
-  the second and third levels. Read the probability of the middle level
-  with `urgency_answer.probabilities["1"]`. See the [score calculation](guides/questions.md#rank-urgency-with-score)
-  and [how to bind the answer](guides/questions.md#inspect-the-answers-in-iex).
+  To try a simulated answer in IEx, [install the library](guides/testing.md#try-a-question-in-iex)
+  and run this block. It sends no request.
+
+  ```elixir
+  sample_score = %TypeSafe.Answer.Score{
+    score: 1.4,
+    legend: %{"0" => "Routine", "1" => "Today", "2" => "Immediately"},
+    probabilities: %{"0" => 0.1, "1" => 0.4, "2" => 0.5},
+    confidence: 0.5
+  }
+
+  {sample_score.legend["1"], sample_score.probabilities["1"]}
+  ```
+
+  The result is `{"Today", 0.4}`. The key `"1"` selects the second level.
+  The [weighted score](guides/questions.md#rank-urgency-with-score) of `1.4`
+  falls between “Today” and “Immediately”. To inspect a live answer, use
+  [the result from the questions guide](guides/questions.md#inspect-the-answers-in-iex).
   """
   @typedoc "A score, string-indexed probabilities and legend, and confidence."
   @type t :: %__MODULE__{

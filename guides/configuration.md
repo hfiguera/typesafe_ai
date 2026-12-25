@@ -102,7 +102,7 @@ reuse the same client across a limited number of tasks.
 questions = %{"refund" => TypeSafe.noul("Is a refund requested?")}
 tickets = ["Please refund the duplicate charge", "How do I update my address?"]
 
-results =
+results = (
   tickets
   |> Task.async_stream(
     fn message ->
@@ -121,11 +121,17 @@ results =
     {:ok, {:error, error}} -> {:error, error.kind}
     {:exit, :timeout} -> {:error, :task_timeout}
   end)
+)
 ```
 
-The results follow the input order. The outer tuple describes the task.
-The inner tuple describes the API call. A completed task can still return
-an API error.
+Keep the parentheses when typing this pipeline in IEx. They tell IEx to
+wait for the entire expression before assigning `results`.
+
+You might see `[ok: 0.99, ok: 0.01]`. The first probability belongs to
+the refund ticket and the second to the address question. Results follow
+the input order. In the patterns passed to `Enum.map/2`, the outer tuple
+describes the task and the inner tuple describes the API call. A completed
+task can still return an API error.
 
 The two timeouts have different jobs. The client has 15 seconds for the
 request. The task has 20 seconds for the whole function, including input
