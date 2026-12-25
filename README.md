@@ -25,6 +25,9 @@ Paste the key when prompted and press Enter. The input stays hidden.
 printf 'TypeSafe API key ' && read -rs TYPESAFE_API_KEY && export TYPESAFE_API_KEY
 ```
 
+If you pressed Enter without pasting a key, run the command again. You
+can [check the key without printing it](guides/getting-started.md#check-the-key-without-printing-it).
+
 Start `iex` in the same shell, outside a Mix project. Run this setup once
 per session. It registers a client named `MyApp.TypeSafe`.
 
@@ -35,8 +38,9 @@ Mix.install([{:typesafe_ai, "~> 0.2.0"}])
   TypeSafe.Client.start_link(name: MyApp.TypeSafe, api_key: System.fetch_env!("TYPESAFE_API_KEY"))
 ```
 
-If you see `{:error, {:already_started, pid}}` in a match error, the client
-is already running. Reuse it by running just the request below.
+If a `MatchError` contains `:configuration`, check for an empty key.
+If it contains `{:already_started, pid}`, the client is already running.
+Reuse it by running just the request below.
 
 ## Ask about a ticket
 
@@ -75,9 +79,9 @@ To [inspect the full response](guides/responses.md#handle-a-live-result), enter
 `result` in IEx. The `response` variable is local to the success branch.
 
 Keep this session open to try the other guides. They use the same client
-name, `MyApp.TypeSafe`. If you get `{:error, :http, 401}`, set the correct key
-in your shell and start a fresh IEx session. See [troubleshooting](guides/errors-and-retries.md#troubleshooting)
-for other failures.
+name, `MyApp.TypeSafe`. If you get `{:error, :http, 401}`, exit IEx, set the
+correct key in your shell and [restart in the same mode](guides/getting-started.md#restart-after-changing-the-key).
+See [troubleshooting](guides/errors-and-retries.md#troubleshooting) for other failures.
 
 ## Add it to an application
 

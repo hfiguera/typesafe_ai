@@ -38,8 +38,9 @@ The supervisor keeps the options it received at startup. Restarting just
 the child reuses the original key. To pick up a replacement key with the
 configuration above, run `config/runtime.exs` again by starting a new VM.
 
-- **In IEx**, exit, set the new key in the same shell and start `iex -S mix`
-  again. In standalone IEx, repeat the client setup in a fresh session.
+- **In IEx**, exit and set the new key in your shell. Follow the
+  [restart instructions](getting-started.md#restart-after-changing-the-key)
+  for standalone IEx or your Mix application.
 - **In a release**, update the deployment secret, then roll out fresh
   instances. Verify the new key with `TypeSafe.list_models(MyApp.TypeSafe)`.
   An `{:ok, models}` result confirms authentication. Drain old instances

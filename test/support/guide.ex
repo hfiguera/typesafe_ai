@@ -25,7 +25,15 @@ defmodule TypeSafe.Guide do
     code
   end
 
-  def handle_ticket(request) do
+  def handle_ticket(%{
+        line: "GET /v1/models " <> _,
+        headers: %{"authorization" => "Bearer fixture"}
+      }) do
+    model = %{name: "jev-latest", description: "Stable", release_date: "2026-01-01"}
+    {:reply, 200, JSON.encode!(%{models: [model]}), []}
+  end
+
+  def handle_ticket(%{headers: %{"authorization" => "Bearer fixture"}} = request) do
     body = JSON.decode!(request.body)
 
     case body["questions"] do
@@ -57,6 +65,8 @@ defmodule TypeSafe.Guide do
         reply(%{refund: %{type: "noul", noul: probability}})
     end
   end
+
+  def handle_ticket(_request), do: {:reply, 401, "", []}
 
   def ticket do
     %{
