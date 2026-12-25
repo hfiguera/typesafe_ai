@@ -6,7 +6,7 @@ defmodule TypeSafe.GuideApplicationTest do
   @tag :tmp_dir
   @tag timeout: 120_000
   test "the supervised inbox, telemetry and offline tests work together", %{tmp_dir: tmp} do
-    server = start_supervised!({TestServer, handler: fn _ -> Guide.reply(Guide.ticket()) end})
+    server = start_supervised!({TestServer, handler: &Guide.handle_ticket/1})
     app = Path.join(tmp, "my_app")
     on_exit(fn -> File.rm_rf!(app) end)
     mix(tmp, ["new", "my_app", "--sup"])
@@ -28,6 +28,77 @@ defmodule TypeSafe.GuideApplicationTest do
 
     mix(app, ["test", "test/inbox_test.exs"])
     check_request(app)
+    check_iex(app, ["-S", "mix"], Guide.example("getting-started", "MyApp.Inbox.classify"))
+  end
+
+  @tag :tmp_dir
+  test "standalone IEx preserves the questions across the reference and concurrency guides", %{
+    tmp_dir: tmp
+  } do
+    server = start_supervised!({TestServer, handler: &Guide.handle_ticket/1})
+    [setup, _request] = Guide.blocks(File.read!("README.md"))
+    [_, start] = String.split(setup, "\n\n", parts: 2)
+
+    # Load the compiled checkout instead of fetching packages with Mix.install/1.
+    assert start =~ "api_key: System.fetch_env!"
+
+    start =
+      String.replace(start, "api_key:", "base_url: #{inspect(TestServer.url(server))}, api_key:")
+
+    check_iex(tmp, ["-pa", Path.join(Mix.Project.build_path(), "lib/*/ebin")], """
+    {:ok, _} = Application.ensure_all_started(:typesafe_ai)
+    #{start}
+    """)
+  end
+
+  defp check_iex(dir, args, setup) do
+    [_setup, quick_start] = Guide.blocks(File.read!("README.md"))
+    [team, urgency, refund, submit, details, _structured] = Guide.examples("questions")
+    [simulate_error, _handle_error] = Guide.module_examples(TypeSafe.Error)
+
+    commands = [
+      setup,
+      Guide.module_example(TypeSafe.Answer.Score),
+      ~s|{"Today", 0.4} = v()|,
+      quick_start,
+      details,
+      ~s|{:available_questions, ["refund", "team"]} = v()|,
+      Guide.module_example(TypeSafe),
+      details,
+      ~s|{:available_questions, ["refund"]} = v()|,
+      simulate_error,
+      details,
+      "{:error, :http, 401} = v()",
+      team,
+      urgency,
+      refund,
+      submit,
+      ~s|{"billing", 1.4, 0.98} = v()|,
+      Guide.example("responses", "result ="),
+      Guide.module_example(TypeSafe.Response),
+      "%TypeSafe.Question{} = team",
+      Guide.module_example(TypeSafe.Answer.Choice),
+      ~s|{"billing", 1.0} = {selected_team, selected_probability}|,
+      submit,
+      ~s|{"billing", 1.4, 0.98} = v()|,
+      details,
+      "%{team_probability: 0.8, middle_probability: 0.4} = v()",
+      Guide.example("configuration", "questions ="),
+      "[ok: 0.99, ok: 0.01] = results",
+      ~s|IO.puts("Guide session complete")|,
+      "System.halt(0)"
+    ]
+
+    # IEx parses stdin one line at a time. v() must follow the example without a blank line.
+    input = Enum.map_join(commands, "\n", &String.trim/1)
+    file = Path.join(dir, "guide.iex")
+    File.write!(file, input <> "\n")
+    on_exit(fn -> File.rm(file) end)
+    command = ~S(exec iex --dot-iex /dev/null "$@" < guide.iex)
+    log = run(dir, "sh", ["-c", command, "iex" | args], "dev")
+    # IEx continues reading after exceptions and can still exit successfully.
+    refute log =~ "** (", log
+    assert log =~ "Guide session complete", log
   end
 
   defp configure(app, url) do
@@ -116,6 +187,10 @@ defmodule TypeSafe.GuideApplicationTest do
   end
 
   defp mix(dir, args, env \\ "test") do
+    run(dir, "mix", args, env)
+  end
+
+  defp run(dir, executable, args, env) do
     vars = [
       {"MIX_ENV", env},
       {"MIX_DEPS_PATH", Mix.Project.deps_path()},
@@ -125,7 +200,7 @@ defmodule TypeSafe.GuideApplicationTest do
       {"TYPESAFE_API_KEY", if(env == "dev", do: "fixture")}
     ]
 
-    {output, status} = System.cmd("mix", args, cd: dir, env: vars, stderr_to_stdout: true)
+    {output, status} = System.cmd(executable, args, cd: dir, env: vars, stderr_to_stdout: true)
     assert status == 0, output
     output
   end

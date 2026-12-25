@@ -12,8 +12,11 @@ defmodule TypeSafe.Response do
   itself is a struct with atom fields.
 
   ```elixir
-  %TypeSafe.Answer.Choice{choice: team} = response.answers["team"]
+  %TypeSafe.Answer.Choice{choice: selected_team} = response.answers["team"]
   ```
+
+  In the sample, `selected_team` is `"billing"`. You can still reuse the
+  `team` question from the [questions guide](guides/questions.md#choose-a-team-with-choice).
 
   | Question | Answer struct | Main field |
   | --- | --- | --- |

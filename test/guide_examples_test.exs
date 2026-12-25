@@ -11,18 +11,8 @@ defmodule TypeSafe.GuideExamplesTest do
     )
   end
 
-  defp module_examples(module) do
-    {:docs_v1, _, _, _, %{"en" => docs}, _, _} = Code.fetch_docs(module)
-    Guide.blocks(docs)
-  end
-
-  defp module_example(module) do
-    [code] = module_examples(module)
-    code
-  end
-
   test "the error reference handles the current result even after an offline validation error" do
-    [simulate, handle] = module_examples(TypeSafe.Error)
+    [simulate, handle] = Guide.module_examples(TypeSafe.Error)
     {_, simulated} = Code.eval_string(simulate)
     assert {:check_credentials, _} = Code.eval_string(handle, simulated)
 
@@ -46,9 +36,12 @@ defmodule TypeSafe.GuideExamplesTest do
     client(fn _ -> Guide.reply(%{refund: %{type: "noul", noul: 0.98}}) end)
     {_, stale} = Code.eval_string(Guide.example("responses", "result ="))
     inspect_result = Guide.example("responses", "case result")
-    [_simulate, handle] = module_examples(TypeSafe.Error)
+    [_simulate, handle] = Guide.module_examples(TypeSafe.Error)
 
-    for request <- [module_example(TypeSafe), Guide.example("errors-and-retries", "result =")] do
+    for request <- [
+          Guide.module_example(TypeSafe),
+          Guide.example("errors-and-retries", "result =")
+        ] do
       {{:ok, 0.98}, vars} = Code.eval_string(request, stale)
       assert {{:refund_probability, 0.98}, _} = Code.eval_string(inspect_result, vars)
       assert {result, _} = Code.eval_string(handle, vars)
@@ -77,40 +70,15 @@ defmodule TypeSafe.GuideExamplesTest do
       assert {{"billing", 1.0, 0.99}, _} = Code.eval_string(handle, vars)
 
       assert {%Answer.Choice{choice: "billing"}, _} =
-               Code.eval_string(module_example(Response), vars)
+               Code.eval_string(Guide.module_example(Response), vars)
 
-      assert {1.0, _} = Code.eval_string(module_example(Answer.Choice), vars)
-      assert {true, _} = Code.eval_string(module_example(Answer.Noul), vars)
+      assert {1.0, _} = Code.eval_string(Guide.module_example(Answer.Choice), vars)
+      assert {true, _} = Code.eval_string(Guide.module_example(Answer.Noul), vars)
     end
   end
 
   test "the quick start and questions share a client and inspect the latest result" do
-    client(fn request ->
-      case JSON.decode!(request.body)["questions"] do
-        %{"urgency" => %{"criteria" => [low, middle, high]}} ->
-          score = %{
-            type: "score",
-            score: 1.4,
-            confidence: 0.5,
-            probabilities: %{"0" => 0.1, "1" => 0.4, "2" => 0.5},
-            legend: %{"0" => low, "1" => middle, "2" => high}
-          }
-
-          Guide.ticket()
-          |> put_in(["refund", :noul], 0.98)
-          |> put_in(["team", :probabilities], %{
-            "billing" => 0.8,
-            "sales" => 0.2,
-            "technical" => 0.0
-          })
-          |> put_in(["team", :confidence], 0.6)
-          |> Map.put("urgency", score)
-          |> Guide.reply()
-
-        _ ->
-          Guide.reply(Guide.ticket())
-      end
-    end)
+    client(&Guide.handle_ticket/1)
 
     [_setup, request] = Guide.blocks(File.read!("README.md"))
     {{"billing", 0.99}, vars} = Code.eval_string(request)
