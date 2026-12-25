@@ -15,13 +15,18 @@ defmodule MyApp.TypeSafeTelemetry do
   require Logger
 
   def attach do
+    # Clear a handler left behind if a previous startup failed.
+    detach()
+
     :telemetry.attach(
-      "my-app-typesafe-stop",
+      __MODULE__,
       [:typesafe, :request, :stop],
       &__MODULE__.handle_event/4,
       nil
     )
   end
+
+  def detach, do: :telemetry.detach(__MODULE__)
 
   def handle_event([:typesafe, :request, :stop], measurements, metadata, _config) do
     Logger.info("TypeSafe request finished",
@@ -42,10 +47,23 @@ In `lib/my_app/application.ex`, add this line inside `start/2`, just before
 :ok = MyApp.TypeSafeTelemetry.attach()
 ```
 
-Handler IDs must be unique. Attaching the same ID twice
-returns `{:error, :already_exists}`. Use
-`:telemetry.detach("my-app-typesafe-stop")` to remove this handler, for example
-when experimenting in IEx.
+In the same module, add this callback **outside** `start/2`, before the
+module's final `end`. If you already have a `stop/1` callback, add the
+`MyApp.TypeSafeTelemetry.detach()` call there.
+
+```elixir
+@impl true
+def stop(_state) do
+  MyApp.TypeSafeTelemetry.detach()
+  :ok
+end
+```
+
+Handlers stay registered in the VM until removed. The example reserves
+`MyApp.TypeSafeTelemetry` as its handler ID and removes it when the
+application stops. Only this module should use that ID. If the handler
+is already gone, `detach/0` returns `{:error, :not_found}`, which is safe
+to ignore here.
 
 ## Show the measurements in the log
 
@@ -73,6 +91,20 @@ produces a line like this. Timing and token counts vary.
 
 Token counts are available only for successful evaluations. A model lookup
 or failed request still reports the outcome, duration and attempt count.
+
+### Restart the example in IEx
+
+In the example app only, try stopping and starting it in the same
+`iex -S mix` session. This stops all of `:my_app`'s children, including
+the client. Wait for pending requests to finish first.
+
+```elixir
+:ok = Application.stop(:my_app)
+{:ok, _started} = Application.ensure_all_started(:my_app)
+```
+
+Restarting sends no request. The next inbox call should log one line
+for the request, just as it did before the restart.
 
 ## Where handlers run
 

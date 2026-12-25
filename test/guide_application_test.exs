@@ -49,15 +49,18 @@ defmodule TypeSafe.GuideApplicationTest do
       Guide.example("telemetry", "defmodule")
     )
 
-    attach = Guide.example("telemetry", ":ok =")
+    attach = Guide.example("telemetry", ":ok = MyApp")
     children = Guide.example("getting-started", "typesafe_children =")
 
     replace(
       app,
       "lib/my_app/application.ex",
       ~r/    children = \[.*?\n    \]/s,
-      attach <> children
+      attach <> "\n" <> children
     )
+
+    stop = Guide.example("telemetry", "@impl true")
+    replace(app, "lib/my_app/application.ex", ~r/^end$/m, stop <> "end")
   end
 
   defp replace(app, file, pattern, snippet) do
@@ -76,11 +79,36 @@ defmodule TypeSafe.GuideApplicationTest do
   defp check_request(app) do
     call = Guide.example("getting-started", "MyApp.Inbox.classify")
     expected = Guide.example("getting-started", "{:ok, %{team:")
-    script = "true = (#{call}) == (#{expected})\nLogger.flush()"
+    restart = Guide.example("telemetry", ":ok = Application.stop")
+
+    script = """
+    true = (#{call}) == (#{expected})
+    Logger.flush()
+    #{restart}
+    IO.puts("Inbox restarted")
+    true = (#{call}) == (#{expected})
+    Logger.flush()
+    attached? = fn ->
+      handlers = :telemetry.list_handlers([:typesafe, :request, :stop])
+      Enum.any?(handlers, &(&1.id == MyApp.TypeSafeTelemetry))
+    end
+    true = attached?.()
+    :ok = Application.stop(:my_app)
+    false = attached?.()
+    """
+
     log = mix(app, ["run", "-e", script], "dev")
 
     [sample] = Guide.blocks(File.read!("guides/telemetry.md"), "text")
-    assert normalize_duration(log) =~ normalize_duration(sample)
+    [before_restart, after_restart] = String.split(log, "Inbox restarted")
+
+    for output <- [before_restart, after_restart] do
+      lines =
+        String.split(output, "\n")
+        |> Enum.filter(&String.contains?(&1, "TypeSafe request finished"))
+
+      assert Enum.map(lines, &normalize_duration/1) == [normalize_duration(String.trim(sample))]
+    end
   end
 
   defp normalize_duration(text) do

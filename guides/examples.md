@@ -52,9 +52,28 @@ results appear in your terminal. Use synthetic tickets when sharing a demo.
 
 ## Measure the same workflow
 
-The evaluation command exercises the same agent and policy, with labels withheld
-from the model. The bundled datasets contain 10 synthetic development tickets
-and 8 synthetic held-out tickets, including multi-message cases.
+**These commands send live requests and may incur charges.** Run them in
+`examples/support_triage` with [your key set](getting-started.md#4-run-it).
+For a local check without a key, use the [offline tests](#validate-locally-without-credentials).
+
+Start with the first development ticket. It has one message, so this run
+makes one request and saves a report under `results/`.
+
+```sh
+mix triage.eval --limit 1
+```
+
+`--limit` counts tickets. Each message in a ticket triggers a separate
+evaluation with the conversation so far. The agent uses the same routing
+policy as the interactive demo and never sees the expected answers.
+
+| Bundled dataset | Tickets | Maximum requests |
+| --- | ---: | ---: |
+| Development | 10 | 12 |
+| Held-out | 8 | 9 |
+
+Running both full datasets can send **21 requests** in addition to the
+one-ticket trial. Each run starts from the beginning.
 
 ```sh
 mix triage.eval --dataset datasets/support.jsonl --output results/development.json
@@ -65,7 +84,7 @@ To compare a specific Jev release with the default, use a separate output file
 for each run. For example, pin Jev 1.16 with
 `mix triage.eval --model jev-1.16.0 --output results/jev-1.16.0.json`.
 
-It reports department correctness separately from final route correctness,
+The report shows department correctness separately from final route correctness,
 automatic routing coverage and mistakes, required human review recall, failures,
 latency percentiles, and observed input/output tokens. A correct department can
 still result in an incorrect final route if the policy defers unnecessarily or
