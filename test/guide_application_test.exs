@@ -23,9 +23,7 @@ defmodule TypeSafe.GuideApplicationTest do
   @tag timeout: 120_000
   test "the supervised inbox, telemetry and offline tests work together", %{tmp_dir: tmp} do
     server = start_supervised!({TestServer, handler: &Guide.handle_ticket/1})
-    app = Path.join(tmp, "my_app")
-    on_exit(fn -> File.rm_rf!(app) end)
-    mix(tmp, ["new", "my_app", "--sup"])
+    app = new_app(tmp)
     configure(app, TestServer.url(server))
 
     inbox = Guide.example("getting-started", "defmodule MyApp.Inbox")
@@ -46,6 +44,21 @@ defmodule TypeSafe.GuideApplicationTest do
     check_request(app)
 
     check_sessions(app, "Mix application", "")
+  end
+
+  @tag :tmp_dir
+  @tag timeout: 120_000
+  test "pooling and a custom CA work together for the getting started client", %{tmp_dir: tmp} do
+    check_pools(tmp, "getting-started", "typesafe_children =", [{MyApp.TypeSafe, "fixture"}])
+  end
+
+  @tag :tmp_dir
+  @tag timeout: 120_000
+  test "two clients share pooling and TLS settings but keep separate keys", %{tmp_dir: tmp} do
+    check_pools(tmp, "configuration", "names =", [
+      {MyApp.TypeSafe, "fixture"},
+      {MyApp.SecondaryTypeSafe, "secondary-fixture"}
+    ])
   end
 
   @tag :tmp_dir
@@ -179,17 +192,91 @@ defmodule TypeSafe.GuideApplicationTest do
     run(dir, "sh", ["-c", command, "iex" | args], "dev", key)
   end
 
-  defp configure(app, url) do
+  defp new_app(tmp) do
+    app = Path.join(tmp, "my_app")
+    on_exit(fn -> File.rm_rf!(app) end)
+    mix(tmp, ["new", "my_app", "--sup"])
+
     # Keep the documented requirement, but test this checkout with the locked dependencies.
     deps = Guide.example("getting-started", "defp deps")
     local = String.replace(deps, "}]", ", path: #{inspect(File.cwd!())}}]")
     replace(app, "mix.exs", ~r/  defp deps do.*?\n  end/s, local)
     File.cp!("mix.lock", Path.join(app, "mix.lock"))
+    File.mkdir_p!(Path.join(app, "config"))
+    app
+  end
 
+  defp check_pools(tmp, guide, prefix, clients) do
+    app = new_app(tmp)
+    server = https_server()
+    runtime = Guide.example(guide, "import Config")
+    children = Guide.example(guide, prefix)
+    replace(app, "lib/my_app/application.ex", ~r/    children = \[.*?\n    \]/s, children)
+
+    # Append the three guide examples inside the existing else branch, in reading order.
+    defaults = Guide.example("configuration", "config :my_app, :typesafe, model:")
+    pool = Guide.example("configuration", "config :my_app, :typesafe, pool_size:")
+    tls = Guide.example("configuration", "config :my_app, :typesafe, transport_opts:")
+    ca = Path.expand("fixtures/ca.pem", __DIR__)
+    tls = String.replace(tls, "/etc/my_app/typesafe-ca.pem", ca)
+    endpoint = "config :my_app, :typesafe, base_url: #{inspect(TestServer.url(server))}"
+    settings = Enum.join([defaults, pool, tls, endpoint, "end"], "\n")
+
+    File.write!(
+      Path.join(app, "config/runtime.exs"),
+      String.replace(runtime, ~r/^end$/m, settings)
+    )
+
+    mix(app, [
+      "run",
+      "-e",
+      """
+      nil = Process.whereis(MyApp.TypeSafe)
+      nil = Process.whereis(MyApp.SecondaryTypeSafe)
+      """
+    ])
+
+    script = """
+    for client <- #{inspect(Keyword.keys(clients))} do
+      %{active: 4} = Supervisor.count_children(client)
+      for _ <- 1..4, do: {:ok, []} = TypeSafe.list_models(client)
+    end
+    """
+
+    mix(app, ["run", "-e", script], "dev")
+
+    for {_client, key} <- clients do
+      connections =
+        for _ <- 1..4, into: MapSet.new() do
+          assert_received {:https, authorization, connection}
+          assert authorization == "Bearer " <> key
+          connection
+        end
+
+      assert MapSet.size(connections) == 4
+    end
+  end
+
+  defp https_server do
+    owner = self()
+
+    handler = fn request ->
+      send(owner, {:https, request.headers["authorization"], self()})
+      {:reply, 200, ~s({"models":[]}), []}
+    end
+
+    options = [
+      certfile: Path.expand("fixtures/server-cert.pem", __DIR__),
+      keyfile: Path.expand("fixtures/server-key.pem", __DIR__)
+    ]
+
+    start_supervised!({TestServer, handler: handler, transport: :ssl, socket_options: options})
+  end
+
+  defp configure(app, url) do
     runtime = Guide.example("getting-started", "import Config")
     assert runtime =~ "api_key: System.fetch_env!"
     runtime = String.replace(runtime, "api_key:", "base_url: #{inspect(url)}, api_key:")
-    File.mkdir_p!(Path.join(app, "config"))
     File.write!(Path.join(app, "config/runtime.exs"), runtime)
     File.write!(Path.join(app, "config/config.exs"), Guide.example("telemetry", "import Config"))
 
@@ -282,7 +369,8 @@ defmodule TypeSafe.GuideApplicationTest do
       {"MIX_BUILD_ROOT", nil},
       {"MIX_BUILD_PATH", nil},
       {"HEX_OFFLINE", "1"},
-      {"TYPESAFE_API_KEY", key}
+      {"TYPESAFE_API_KEY", key},
+      {"SECONDARY_TYPESAFE_API_KEY", if(key, do: "secondary-fixture")}
     ]
 
     System.cmd(executable, args, cd: dir, env: vars, stderr_to_stdout: true)
