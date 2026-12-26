@@ -42,7 +42,7 @@ omits the server response body, so start with the request you sent.
 | Status | What to try |
 | --- | --- |
 | 400 Bad Request | Try a short text input and one question. If that works, check [token limits](models-and-images.md#longer-inputs), nested data and [image references](models-and-images.md#avoid-missing-or-repeated-images) before adding the rest back. |
-| 401 Unauthorized | [Restart IEx with the correct key](getting-started.md#restart-after-changing-the-key) and check authentication with `TypeSafe.list_models(MyApp.TypeSafe)`. For a release, see [key rotation](configuration.md#rotate-an-api-key). |
+| 401 Unauthorized | Check the client that made the request. For one client, [restart IEx with the correct key](getting-started.md#restart-after-changing-the-key). For two, [check both clients](configuration.md#check-both-clients) and replace the rejected key. In a release, follow [key rotation](configuration.md#rotate-an-api-key). |
 | 413 Payload Too Large | Reduce the bytes you send. Split the input or resize images and use multipart uploads. Long context leaves the 32 MiB body limit in place. |
 | 422 Unprocessable Entity | Check the [question types and criteria](questions.md). For example, supply a description for each Score level. |
 | 429 Too Many Requests | Slow down new submissions. Check the organization's request and token limits. Reduce concurrency or spread work over time. |

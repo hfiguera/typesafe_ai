@@ -209,6 +209,10 @@ request can confirm that the service accepts it.
 
 ### Restart after changing the key
 
+These steps use `MyApp.TypeSafe` and `TYPESAFE_API_KEY`. If you configured
+a second client, [check both clients](configuration.md#check-both-clients)
+to identify which key needs replacing.
+
 Exit IEx if it is running. Use the [shell command in step 4](#4-run-it)
 to enter the correct key, then choose **one** of these paths in that shell.
 

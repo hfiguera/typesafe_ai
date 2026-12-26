@@ -61,6 +61,95 @@ defmodule TypeSafe.GuideApplicationTest do
     ])
   end
 
+  test "the two-key shell check reports missing, empty and set values without showing them" do
+    [secondary, check] = Guide.blocks(File.read!("guides/configuration.md"), "sh")
+
+    [primary] =
+      File.read!("guides/getting-started.md")
+      |> Guide.blocks("sh")
+      |> Enum.filter(&String.starts_with?(&1, "printf"))
+
+    for {input, first, second} <- [
+          {"", "missing", "missing"},
+          {primary, "set", "missing"},
+          {secondary, "missing", "set"},
+          {primary <> secondary, "set", "empty"},
+          {secondary <> primary, "empty", "set"}
+        ] do
+      script = """
+      {
+      #{input}
+      #{check}
+      } <<'EOF'
+      private-test-value
+
+      EOF
+      """
+
+      assert {output, 0} = run(File.cwd!(), "bash", ["-c", script], "dev", nil)
+
+      assert String.ends_with?(
+               output,
+               "TYPESAFE_API_KEY is #{first}\nSECONDARY_TYPESAFE_API_KEY is #{second}\n"
+             )
+
+      refute output =~ "private-test-value"
+    end
+  end
+
+  @tag :tmp_dir
+  @tag timeout: 120_000
+  test "Mix IEx identifies a rejected key and verifies each replacement independently", %{
+    tmp_dir: tmp
+  } do
+    app = new_app(tmp)
+    owner = self()
+
+    handler = fn %{line: "GET /v1/models " <> _, headers: %{"authorization" => auth}} ->
+      send(owner, {:lookup, auth})
+
+      case auth do
+        "Bearer rejected" -> {:reply, 401, "", []}
+        _ -> {:reply, 200, ~s({"models":[]}), []}
+      end
+    end
+
+    server = start_supervised!({TestServer, handler: handler})
+    configure_clients(app, "configuration", "names =", server, [])
+    check_missing_keys(app)
+    lookup = Guide.example("configuration", "check_key =")
+    rejected = {:error, :http, 401}
+
+    for {keys, expected} <- [
+          {{"primary-old", "rejected"}, [primary: :ok, secondary: rejected]},
+          {{"primary-old", "secondary-new"}, [primary: :ok, secondary: :ok]},
+          {{"rejected", "secondary-new"}, [primary: rejected, secondary: :ok]},
+          {{"primary-new", "secondary-new"}, [primary: :ok, secondary: :ok]}
+        ] do
+      log = check_iex(app, ["-S", "mix"], keys, [lookup, "#{inspect(expected)} = v()"])
+      {primary, secondary} = keys
+      refute log =~ primary
+      refute log =~ secondary
+      assert_received {:lookup, "Bearer " <> ^primary}
+      assert_received {:lookup, "Bearer " <> ^secondary}
+      refute_received {:lookup, _}
+    end
+  end
+
+  defp check_missing_keys(app) do
+    for {keys, reason} <- [
+          {{nil, "secondary-valid"}, "environment variable \"TYPESAFE_API_KEY\""},
+          {{"primary-valid", nil}, "environment variable \"SECONDARY_TYPESAFE_API_KEY\""},
+          {{"", "secondary-valid"}, ":configuration"},
+          {{"primary-valid", ""}, ":configuration"}
+        ] do
+      {log, status} = iex(app, ["-S", "mix"], [], keys)
+      assert status != 0, log
+      assert log =~ reason, log
+      refute_received {:lookup, _}
+    end
+  end
+
   @tag :tmp_dir
   test "standalone IEx preserves the questions across the reference and concurrency guides", %{
     tmp_dir: tmp
@@ -180,6 +269,8 @@ defmodule TypeSafe.GuideApplicationTest do
     # IEx continues reading after exceptions and can still exit successfully.
     refute log =~ "** (", log
     assert log =~ "Guide session complete", log
+
+    log
   end
 
   defp iex(dir, args, commands, key) do
@@ -206,26 +297,30 @@ defmodule TypeSafe.GuideApplicationTest do
     app
   end
 
-  defp check_pools(tmp, guide, prefix, clients) do
-    app = new_app(tmp)
-    server = https_server()
+  defp configure_clients(app, guide, prefix, server, settings) do
     runtime = Guide.example(guide, "import Config")
     children = Guide.example(guide, prefix)
     replace(app, "lib/my_app/application.ex", ~r/    children = \[.*?\n    \]/s, children)
 
+    endpoint = "config :my_app, :typesafe, base_url: #{inspect(TestServer.url(server))}"
+    settings = Enum.join(settings ++ [endpoint, "end"], "\n")
+
+    File.write!(
+      Path.join(app, "config/runtime.exs"),
+      String.replace(runtime, ~r/^end$/m, settings)
+    )
+  end
+
+  defp check_pools(tmp, guide, prefix, clients) do
+    app = new_app(tmp)
+    server = https_server()
     # Append the three guide examples inside the existing else branch, in reading order.
     defaults = Guide.example("configuration", "config :my_app, :typesafe, model:")
     pool = Guide.example("configuration", "config :my_app, :typesafe, pool_size:")
     tls = Guide.example("configuration", "config :my_app, :typesafe, transport_opts:")
     ca = Path.expand("fixtures/ca.pem", __DIR__)
     tls = String.replace(tls, "/etc/my_app/typesafe-ca.pem", ca)
-    endpoint = "config :my_app, :typesafe, base_url: #{inspect(TestServer.url(server))}"
-    settings = Enum.join([defaults, pool, tls, endpoint, "end"], "\n")
-
-    File.write!(
-      Path.join(app, "config/runtime.exs"),
-      String.replace(runtime, ~r/^end$/m, settings)
-    )
+    configure_clients(app, guide, prefix, server, [defaults, pool, tls])
 
     mix(app, [
       "run",
@@ -357,22 +452,23 @@ defmodule TypeSafe.GuideApplicationTest do
     output
   end
 
-  # System.cmd/3 can unset an empty environment value. Set it in the child instead.
-  defp run(dir, executable, args, env, "") do
-    run(dir, "env", ["TYPESAFE_API_KEY=", executable | args], env, nil)
+  defp run(dir, executable, args, env, key) when is_binary(key) or is_nil(key) do
+    run(dir, executable, args, env, {key, if(key, do: "secondary-fixture")})
   end
 
-  defp run(dir, executable, args, env, key) do
+  defp run(dir, executable, args, env, {primary, secondary}) do
     vars = [
       {"MIX_ENV", env},
       {"MIX_DEPS_PATH", Mix.Project.deps_path()},
       {"MIX_BUILD_ROOT", nil},
       {"MIX_BUILD_PATH", nil},
       {"HEX_OFFLINE", "1"},
-      {"TYPESAFE_API_KEY", key},
-      {"SECONDARY_TYPESAFE_API_KEY", if(key, do: "secondary-fixture")}
+      {"TYPESAFE_API_KEY", primary},
+      {"SECONDARY_TYPESAFE_API_KEY", secondary}
     ]
 
-    System.cmd(executable, args, cd: dir, env: vars, stderr_to_stdout: true)
+    # System.cmd/3 can unset an empty environment value. Set it in the child instead.
+    empty = for {name, ""} <- vars, do: name <> "="
+    System.cmd("env", empty ++ [executable | args], cd: dir, env: vars, stderr_to_stdout: true)
   end
 end
