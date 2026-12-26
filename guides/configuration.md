@@ -33,17 +33,25 @@ supervisor passes the combined options to the named client. Set
 
 ## Rotate an API key
 
-The supervisor keeps the options it received at startup. Restarting just
-the child reuses the original key. To pick up a replacement key with the
-configuration above, run `config/runtime.exs` again by starting a new VM.
+First identify the client that made the request. A successful model lookup
+confirms authentication only for the client you checked.
 
-- **In IEx**, exit and set the new key in your shell. Follow the
-  [restart instructions](getting-started.md#restart-after-changing-the-key)
-  for standalone IEx or your Mix application.
+| Client | Key to replace | Check after restarting |
+| --- | --- | --- |
+| `MyApp.TypeSafe` | `TYPESAFE_API_KEY` | `TypeSafe.list_models(MyApp.TypeSafe)` |
+| `MyApp.SecondaryTypeSafe` | `SECONDARY_TYPESAFE_API_KEY` | `TypeSafe.list_models(MyApp.SecondaryTypeSafe)` |
+
+The supervisor keeps the options it received at startup. Restarting just
+the child reuses the original key. Start a new VM to read the updated
+environment in `config/runtime.exs`.
+
+- **In IEx**, exit first. For one client, follow the
+  [restart instructions](getting-started.md#restart-after-changing-the-key).
+  For two clients, [replace the affected key and check both clients](#check-both-clients).
 - **In a release**, update the deployment secret, then roll out fresh
-  instances. Verify the new key with `TypeSafe.list_models(MyApp.TypeSafe)`.
-  An `{:ok, models}` result confirms authentication. Drain old instances
-  before revoking the old key.
+  instances. On a new instance, run the lookup above for the client whose
+  key changed. Wait for `{:ok, models}` and drain the old instances before
+  revoking the previous key.
 - **If the VM must stay up**, use your application's supervision strategy
   to replace the child specification with one containing the new key.
   Allow in-flight calls to finish before replacing the client.
@@ -55,10 +63,17 @@ name and supervisor child ID. If you only need more connections for one key,
 keep the [single client](getting-started.md#2-start-one-client-with-your-application)
 and skip to [pooling](#how-many-requests-can-run-at-once).
 
-For two clients, set `SECONDARY_TYPESAFE_API_KEY` as well. Update both files
-below before restarting. In `config/runtime.exs`, replace the single-client
-key setup with this block. Keep any shared settings such as `model` and
-`timeout` under `:typesafe` after the keys in the `else` branch.
+For two clients, set the [primary key](getting-started.md#4-run-it) if needed.
+In the same Bash or Zsh shell, run this command, paste the **secondary**
+key and press Enter. Your input stays hidden.
+
+```sh
+printf 'Secondary TypeSafe API key ' && read -rs SECONDARY_TYPESAFE_API_KEY && export SECONDARY_TYPESAFE_API_KEY
+```
+
+Update both files below before restarting. In `config/runtime.exs`, replace
+the single-client key setup with this block. Keep shared settings such as
+`model` and `timeout` under `:typesafe` after the keys in the `else` branch.
 
 ```elixir
 import Config
@@ -94,6 +109,55 @@ the application. Existing calls keep using `MyApp.TypeSafe`. Pass
 `MyApp.SecondaryTypeSafe` to use the second key. Use a client on the same
 node as the caller.
 Remote references return `:unavailable` because deadlines use the local clock.
+
+### Check both clients
+
+**If a request returns 401**, run this check in the same `iex -S mix`
+session. It makes two authenticated model lookups without sending a ticket.
+If the app won't start, skip to [checking the shell](#check-both-keys-in-the-shell).
+
+```elixir
+check_key = fn
+  {:ok, _models} -> :ok
+  {:error, error} -> {:error, error.kind, error.status}
+end
+
+[
+  primary: check_key.(TypeSafe.list_models(MyApp.TypeSafe)),
+  secondary: check_key.(TypeSafe.list_models(MyApp.SecondaryTypeSafe))
+]
+```
+
+Expect `[primary: :ok, secondary: :ok]`. A result of
+`[primary: :ok, secondary: {:error, :http, 401}]` means the service
+rejected `SECONDARY_TYPESAFE_API_KEY`. A 401 for `primary` points to
+`TYPESAFE_API_KEY`. For other errors, see [troubleshooting](errors-and-retries.md#troubleshooting).
+
+### Check both keys in the shell
+
+Both keys must be present and nonempty outside tests. Run this in the
+shell that starts Mix. It checks what a new process receives without
+printing either key or contacting the service.
+
+```sh
+elixir -e '
+for name <- ~w(TYPESAFE_API_KEY SECONDARY_TYPESAFE_API_KEY) do
+  status = case System.get_env(name) do
+    nil -> "missing"
+    "" -> "empty"
+    _ -> "set"
+  end
+  IO.puts("#{name} is #{status}")
+end'
+```
+
+`set` means a value is present. The service can still reject it.
+
+To replace a key, exit IEx and run the [primary](getting-started.md#4-run-it)
+or [secondary](#multiple-clients) input command for the affected client.
+Leave the other key set. From the project directory in that shell, start
+a fresh `iex -S mix` and [check both clients](#check-both-clients) before
+retrying the ticket.
 
 ## Bound concurrent work
 
