@@ -18,19 +18,18 @@ unknown options. For the first setup, follow [getting started](getting-started.m
 
 The [getting started guide](getting-started.md) reads the key at startup,
 so building a release does not require a production credential. To set
-defaults, replace the `config` call inside the `else` branch of
-`config/runtime.exs` with these settings. Keep the `:disabled` branch for tests.
+defaults, add this call **after** the key configuration in the `else` branch
+of `config/runtime.exs`. Leave the test branch unchanged.
 
 ```elixir
-config :my_app, :typesafe,
-  api_key: System.fetch_env!("TYPESAFE_API_KEY"),
-  model: "jev-latest",
-  timeout: 30_000
+config :my_app, :typesafe, model: "jev-latest", timeout: 30_000
 ```
 
-The application's supervisor already passes these options to the named
-client. Set `TYPESAFE_API_KEY` where the release runs.
-The library only uses the options it receives.
+Elixir merges successive `config` calls for the same keyword list. This
+keeps the API key and lets you add [pooling](#how-many-requests-can-run-at-once)
+and [TLS settings](#tls-and-endpoints) independently. The application's
+supervisor passes the combined options to the named client. Set
+`TYPESAFE_API_KEY` where the release runs.
 
 ## Rotate an API key
 
@@ -51,42 +50,49 @@ configuration above, run `config/runtime.exs` again by starting a new VM.
 
 ## Multiple clients
 
-Use separate clients for different keys or endpoint configurations. Both the
-registered name and supervisor child ID must be distinct. For this alternative
-setup, set `SECONDARY_TYPESAFE_API_KEY` as well. In `config/runtime.exs`, replace
-the single-client settings with the following block.
+Use separate clients for different API keys. Each needs its own registered
+name and supervisor child ID. If you only need more connections for one key,
+keep the [single client](getting-started.md#2-start-one-client-with-your-application)
+and skip to [pooling](#how-many-requests-can-run-at-once).
+
+For two clients, set `SECONDARY_TYPESAFE_API_KEY` as well. Update both files
+below before restarting. In `config/runtime.exs`, replace the single-client
+key setup with this block. Keep any shared settings such as `model` and
+`timeout` under `:typesafe` after the keys in the `else` branch.
 
 ```elixir
 import Config
 
 if config_env() == :test do
-  config :my_app, :typesafe, []
+  config :my_app, :typesafe_keys, []
 else
-  config :my_app, :typesafe,
+  config :my_app, :typesafe_keys,
     primary: System.fetch_env!("TYPESAFE_API_KEY"),
     secondary: System.fetch_env!("SECONDARY_TYPESAFE_API_KEY")
 end
 ```
 
-In `MyApp.Application.start/2`, replace the single-client setup with this
-list. It is empty during tests.
+In `MyApp.Application.start/2`, replace the single-client setup with the
+following code. Only `:typesafe_keys` determines which clients start. An
+empty list keeps both clients off during tests.
 
 ```elixir
 names = %{primary: MyApp.TypeSafe, secondary: MyApp.SecondaryTypeSafe}
+defaults = Application.get_env(:my_app, :typesafe, [])
 
 typesafe_children =
-  for {id, key} <- Application.fetch_env!(:my_app, :typesafe) do
-    Supervisor.child_spec({TypeSafe.Client, name: Map.fetch!(names, id), api_key: key},
-      id: {:typesafe, id}
-    )
+  for {id, key} <- Application.fetch_env!(:my_app, :typesafe_keys) do
+    options = Keyword.merge(defaults, name: Map.fetch!(names, id), api_key: key)
+    Supervisor.child_spec({TypeSafe.Client, options}, id: {:typesafe, id})
   end
 
 children = typesafe_children
 ```
 
-Start these children under your application's supervisor. Existing calls
-keep using `MyApp.TypeSafe`. Pass `MyApp.SecondaryTypeSafe` to use the
-second key. Use a client on the same node as the caller.
+Keep any other children and the call to `Supervisor.start_link/2`. Restart
+the application. Existing calls keep using `MyApp.TypeSafe`. Pass
+`MyApp.SecondaryTypeSafe` to use the second key. Use a client on the same
+node as the caller.
 Remote references return `:unavailable` because deadlines use the local clock.
 
 ## Bound concurrent work
@@ -147,18 +153,21 @@ client's `:max_concurrency` sets the limit on each HTTP/2 connection.
 The `max_concurrency` option on `Task.async_stream/3` separately limits the
 number of tasks your application starts.
 
-To try a pool with the supervised client, update the settings in the
-`else` branch of [runtime configuration](#release-runtime-configuration)
-and restart the application. Keep the test branch disabled. Callers
-continue to use `MyApp.TypeSafe`.
+To enable pooling, add this call at the end of the `else` branch in
+`config/runtime.exs`. Keep your existing defaults and key settings.
+
+- **One client** — Keep `api_key` under `:typesafe`.
+- **Two clients** — Keep `primary` and `secondary` under `:typesafe_keys`.
+  If they're still under `:typesafe`, update both files in
+  [Multiple clients](#multiple-clients) first.
 
 ```elixir
-config :my_app, :typesafe,
-  api_key: System.fetch_env!("TYPESAFE_API_KEY"),
-  pool_size: 4,
-  max_concurrency: 10,
-  max_queue: 25
+config :my_app, :typesafe, pool_size: 4, max_concurrency: 10, max_queue: 25
 ```
+
+Restart the application and keep using the same client names. Each client
+gets its own pool of four workers. With two keys, that's eight workers in
+total. The limits below apply to **one pool**.
 
 | Connection state | Active per worker | Maximum accepted across four workers |
 | --- | ---: | ---: |
@@ -196,15 +205,20 @@ streaming response API.
 
 ## TLS and endpoints
 
-HTTPS verifies certificates and hostnames using OTP's system CA store. To use a
-custom CA bundle, supply its PEM path in the same `else` branch of
-`config/runtime.exs`. Replace the sample path with your own file.
+HTTPS verifies certificates and hostnames using OTP's system CA store.
+If you need a custom CA bundle, add this call at the end of the `else`
+branch in `config/runtime.exs`. Keep the key settings and any
+[pool settings](#how-many-requests-can-run-at-once) in place. Replace the
+sample path with your PEM file and restart the application.
 
 ```elixir
-config :my_app, :typesafe,
-  api_key: System.fetch_env!("TYPESAFE_API_KEY"),
-  transport_opts: [cacertfile: "/etc/my_app/typesafe-ca.pem"]
+config :my_app, :typesafe, transport_opts: [cacertfile: "/etc/my_app/typesafe-ca.pem"]
 ```
+
+With [multiple clients](#multiple-clients), keep the keys under
+`:typesafe_keys`. The bundle applies to both clients and every worker in
+each pool. If only one client needs the bundle, set `:transport_opts` on
+that client's `options` inside the loop instead of sharing it.
 
 Only `:cacerts`, `:cacertfile`, and `:versions` are accepted in `:transport_opts`.
 The API does not expose an option to disable verification. If you supply a CA
